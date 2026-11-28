@@ -7,7 +7,7 @@ import {
 import { shutdownAntigravityProcesses } from "../agent/antigravity/live-processes.ts";
 import { piModels } from "../agent/models.ts";
 import type { AntigravityStatus } from "../core/contracts/antigravity.ts";
-import { antigravityBinaryPath, antigravityEnabled } from "./antigravity-config.ts";
+import { antigravityBinaryPath, antigravityEnabled, antigravitySignedIn } from "./antigravity-config.ts";
 import { createAntigravityModelsManager } from "./antigravity-provider.ts";
 import { initAuthEnv } from "./keys.ts";
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
@@ -44,6 +44,7 @@ export function antigravityAuth(): AntigravityAuthManager {
 	if (!g[AUTH_KEY]) {
 		const models = antigravityModels();
 		g[AUTH_KEY] = createAntigravityAuthManager({
+			isSignedIn: antigravitySignedIn,
 			onSignedIn: async (runtime) => {
 				await models.refresh(runtime);
 			},

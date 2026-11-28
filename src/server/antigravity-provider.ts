@@ -13,11 +13,10 @@ import {
 	type DiscoverAntigravityModelsOptions,
 } from "../agent/antigravity/models-discovery.ts";
 import { configureAntigravitySource } from "../agent/models.ts";
-import { isAntigravityProfileSignedIn } from "../agent/antigravity/profile.ts";
 import { createAntigravityProvider } from "../agent/antigravity/provider.ts";
 import { createAntigravityStream } from "../agent/antigravity/stream.ts";
 import type { AntigravityModelsStatus } from "../core/contracts/antigravity.ts";
-import { antigravityBinaryPath, antigravityEnabled } from "./antigravity-config.ts";
+import { antigravityBinaryPath, antigravityEnabled, antigravitySignedIn } from "./antigravity-config.ts";
 
 export interface AntigravityAvailabilityDeps {
 	enabled?: () => boolean;
@@ -35,7 +34,7 @@ export function antigravityAvailable(deps: AntigravityAvailabilityDeps = {}): bo
 	const enabled = deps.enabled ?? antigravityEnabled;
 	if (!enabled()) return false;
 
-	const signedIn = deps.isSignedIn ?? (() => isAntigravityProfileSignedIn());
+	const signedIn = deps.isSignedIn ?? antigravitySignedIn;
 	if (!signedIn()) return false;
 
 	const hasModels = deps.hasModels ?? (() => hasCachedAntigravityModels());
@@ -51,7 +50,7 @@ export function antigravityAvailable(deps: AntigravityAvailabilityDeps = {}): bo
  *  Syncs purely from disk/settings (no ACP spawning on boot or `GET /api/models`). */
 export function installAntigravityProviderSource(deps: AntigravityAvailabilityDeps = {}): void {
 	const enabled = deps.enabled ?? antigravityEnabled;
-	const isSignedIn = deps.isSignedIn ?? (() => isAntigravityProfileSignedIn());
+	const isSignedIn = deps.isSignedIn ?? antigravitySignedIn;
 	const readCache = deps.readCache ?? (() => readAntigravityModelsCache());
 	const getBinaryPath = deps.binaryPath ?? antigravityBinaryPath;
 	const resolveSync =
