@@ -1,36 +1,36 @@
-# Windows-Wechselstarter
+# Windows launcher
 
-Diese Dateien stammen aus einer bestehenden Windows-Installation und starten entweder das installierte Original oder den lokalen Fork. Sie sind kein Installer: Das Klonen dieses Repositories erstellt weder die Laufzeitumgebung noch das unten beschriebene Verzeichnislayout.
+These files come from an existing Windows installation and launch either the installed original app or the local fork. They are not an installer: cloning this repository does not create the runtime environment or the directory layout described below.
 
-## Bestehendes Layout
+## Existing layout
 
-Die Skripte erwarten das folgende gemeinsame Installationsverzeichnis. In der geprüften Installation enthielt `node` Node.js **26.13.1** und `desktop` Electron **44.9.3**. Beide Verzeichnisse müssen jeweils die vollständige zugehörige Laufzeit enthalten; die ausführbaren Dateien allein reichen nicht aus.
+The scripts expect the following shared installation directory. In the validated installation, `node` contained Node.js **26.13.1** and `desktop` contained Electron **44.9.3**. Each directory must contain the complete corresponding runtime; the executable files alone are not sufficient.
 
 ```text
-Installationsverzeichnis/
+installation-directory/
 ├── LearnHarness-Wechsel.ps1
 ├── desktop-runner.cjs
 ├── LearnHarness-Wechselstarter.cs
-├── LearnHarness-Wechselstarter.exe   # separat aus der Quelle erstellt
+├── LearnHarness-Wechselstarter.exe   # compiled separately from source
 ├── LearnHarness starten.cmd
-├── app-0.7.4-pr761/                 # gebaute Fork-Anwendung mit node_modules und .next
-├── node/                            # unter anderem node.exe
-├── desktop/                         # unter anderem electron.exe
-└── state/                           # lokaler Zustand, Profile und Protokolle
+├── app-0.7.4-pr761/                  # built fork app with node_modules and .next
+├── node/                            # includes node.exe
+├── desktop/                         # includes electron.exe
+└── state/                           # local state, profiles, and logs
 ```
 
-Die Anwendung benötigt insbesondere `.next\BUILD_ID` und `node_modules\next\dist\bin\next` im Fork-Verzeichnis. Das Original wird unter `%LOCALAPPDATA%\Programs\learnharness\LearnHarness.exe` erwartet. Der gemeinsame Lernstand muss bereits unter `%APPDATA%\LearnHarness\data` vorhanden sein.
+The application requires `.next\BUILD_ID` and `node_modules\next\dist\bin\next` in the fork directory. The original app is expected at `%LOCALAPPDATA%\Programs\learnharness\LearnHarness.exe`. Shared learning data must already exist at `%APPDATA%\LearnHarness\data`.
 
-## Starter erstellen und verwenden
+## Build and use the launcher
 
-Mit dem Windows-C#-Compiler von .NET Framework lässt sich im Installationsverzeichnis der grafische Starter erstellen:
+Run the following in the installation directory to build the graphical launcher with the Windows .NET Framework C# compiler:
 
 ```powershell
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /codepage:65001 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:LearnHarness-Wechselstarter.exe .\LearnHarness-Wechselstarter.cs
 ```
 
-`LearnHarness-Wechselstarter.exe` öffnet die Auswahl **Original** oder **Fork**. Alternativ bietet `LearnHarness starten.cmd` dieselbe Auswahl in der Konsole. Beide rufen `LearnHarness-Wechsel.ps1` mit dem gewählten Modus auf.
+`LearnHarness-Wechselstarter.exe` opens a choice between **Original** and **Fork**. Alternatively, `LearnHarness starten.cmd` offers the same choice in a console. Both call `LearnHarness-Wechsel.ps1` with the selected mode.
 
-Original und Fork werden abwechselnd verwendet und greifen auf denselben Lernstand zu. Vor einem Wechsel muss die laufende Instanz vollständig geschlossen sein. Der Fork startet seinen lokalen Server unter `http://localhost:3001`; ein bereits belegter Port verhindert den Start. Der Fork verwendet eigene Authentifizierungs-, Synchronisierungs-, Geräte- und Electron-Profildaten unter `state`; dort liegen auch seine Startstatusdatei und Protokolle. Beim Schließen des Fork-Fensters beendet der Supervisor den Server.
+The original app and fork run alternately and share the same learning data. Fully close the running instance before switching. The fork starts its local server at `http://localhost:3001`; an occupied port prevents startup. It uses separate authentication, sync, device, and Electron profile data under `state`, which also holds its startup status file and logs. Closing the fork window causes the supervisor to shut down the server.
 
-Die Laufzeiten, gebaute Anwendung, ausführbare Starterdatei, Lern- und Profildaten sowie Protokolle und Zugangsdaten sind nicht Bestandteil dieser Quellen.
+Runtimes, the built application, the compiled launcher, learning and profile data, logs, and credentials are not included in these sources.

@@ -1,10 +1,10 @@
-# LearnHarness: Windows- und Antigravity-Anpassungen
+# LearnHarness: Windows and Antigravity customizations
 
-Dieser Fork von **LukasMRiedl** sichert die lokalen Anpassungen auf Basis von **JoaoLuz-pixel/learnharness v0.7.4**: Antigravity ACP aus PR #761, die bestehende ACP-Kennung, Windows-Anmeldestatus und Desktop-Wechselstarter. Die Änderungen sind in getrennten Commits für eine spätere Übertragung auf das Original festgehalten.
+This fork by **LukasMRiedl** preserves the local customizations built on **JoaoLuz-pixel/learnharness v0.7.4**: Antigravity ACP from PR #761, the existing ACP client identity, Windows sign-in detection, and a desktop launcher for switching between the original app and the fork. Separate commits make these changes easier to port to the original project later.
 
-**[Änderungen und Übertragungsanleitung](docs/local-fork-changes.md)** · **[Direkter Vergleich zur Basis](https://github.com/LukasMRiedl/learnharness/compare/baseline/joao-v0.7.4...custom/windows-antigravity)** · **[Windows-Starter](tools/windows-launcher/README.md)**
+**[Changes and porting guide](docs/local-fork-changes.md)** · **[Compare with the baseline](https://github.com/LukasMRiedl/learnharness/compare/baseline/joao-v0.7.4...custom/windows-antigravity)** · **[Windows launcher](tools/windows-launcher/README.md)**
 
-Dies ist eine Quellcode-Veröffentlichung ohne eigenen Binärrelease. Die folgende Projektbeschreibung und ihre Downloadlinks stammen aus Joãos Basisversion; dort heruntergeladene Builds enthalten unsere zusätzlichen Änderungen nicht. Urheberschaft und AGPL-3.0-only-Lizenz bleiben erhalten; siehe [NOTICE.md](NOTICE.md).
+This is a source-only publication with no separate binary release. The project description and download links below come from Joao's base version; those downloads do not include our additional changes. Attribution and the AGPL-3.0-only license are preserved; see [NOTICE.md](NOTICE.md).
 
 ---
 

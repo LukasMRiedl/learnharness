@@ -1,45 +1,45 @@
-# Lokale Windows- und Antigravity-Anpassungen
+# Local Windows and Antigravity customizations
 
-Dieser Fork sichert den am 28. November 2026 installierten LearnHarness-Quellstand. Er basiert auf [JoaoLuz-pixel/learnharness v0.7.4](https://github.com/JoaoLuz-pixel/learnharness/tree/v0.7.4), Commit `e7ff76282e219808aa77452dd1433668a41cd618`. Das ursprüngliche Projekt stammt von [Amos Blomqvist und seinen Mitwirkenden](https://github.com/amosblomqvist/learnharness). Die AGPL-3.0-only-Lizenz bleibt erhalten.
+This fork preserves the LearnHarness source installed on November 28, 2026. It is based on [JoaoLuz-pixel/learnharness v0.7.4](https://github.com/JoaoLuz-pixel/learnharness/tree/v0.7.4), commit `e7ff76282e219808aa77452dd1433668a41cd618`. The original project is by [Amos Blomqvist and contributors](https://github.com/amosblomqvist/learnharness). The AGPL-3.0-only license is unchanged.
 
-## Branches und Vergleich
+## Branches and comparison
 
-- `baseline/joao-v0.7.4`: unveränderte Ausgangsbasis.
-- `custom/windows-antigravity`: installierter angepasster Quellstand und zusätzliche Dokumentation; Standardbranch dieses Forks.
-- `main`: beim Forken übernommener Joao-Stand; kein automatischer Abgleich mit unseren Änderungen.
+- `baseline/joao-v0.7.4`: the unchanged starting point.
+- `custom/windows-antigravity`: the customized installed source plus documentation; this fork's default branch.
+- `main`: the Joao version copied when the fork was created; it is not automatically synchronized with our changes.
 
-[Alle Änderungen gegenüber der Ausgangsbasis](https://github.com/LukasMRiedl/learnharness/compare/baseline/joao-v0.7.4...custom/windows-antigravity) · [Commit-Verlauf](https://github.com/LukasMRiedl/learnharness/commits/custom/windows-antigravity)
+[All changes from the baseline](https://github.com/LukasMRiedl/learnharness/compare/baseline/joao-v0.7.4...custom/windows-antigravity) · [Commit history](https://github.com/LukasMRiedl/learnharness/commits/custom/windows-antigravity)
 
-## Getrennte Änderungen
+## Separate changes
 
-| Commit | Inhalt und Herkunft |
+| Commit | Contents and provenance |
 | --- | --- |
-| `b023a021` | Port der opt-in Antigravity-ACP-Anbindung aus [PR #761 von Ignacio Ledesma](https://github.com/amosblomqvist/learnharness/pull/761), PR-Head `40278d7c6f709beac6ede83f5f545de93181e2b4`. Enthält die Anpassungen an Joao v0.7.4, unter anderem TypeBox-Importe, Einstellungen, Tracing und Build-Abhängigkeiten. |
-| `2e723efc` | Vorhandene lokale ACP-Kennung: `clientInfo.name = "zed"`, Version `1.30.2`, konsistent für Initialisierung, Anmeldung und Runtime-Probe. Das ist eine festgeschriebene lokale Anpassung, keine automatische Erkennung einer Zed-Installation. |
-| `a1914477` | Bereits vorhandene Windows-Testanpassungen: Fake-ACP über Node starten und Arbeitsverzeichnis für seine Kindprozesse setzen. |
-| `e50ac869` | Windows-Anmeldestatus: zusätzlich zum Dateiprofil den Credential-Manager-Eintrag `gemini:antigravity` auf Vorhandensein prüfen; gemeinsame Verwendung für Status und Provider-Zulassung. Es werden nur Metadaten gelesen. Die Präsenzprüfung bestätigt weder Kontoidentität noch die Gültigkeit eines Modellaufrufs. |
-| `b5efebaf` | Vier unverändert übernommene Windows-Starterquellen samt Beschreibung des bestehenden Installationslayouts. |
+| `b023a021` | Port of the opt-in Antigravity ACP integration from [PR #761 by Ignacio Ledesma](https://github.com/amosblomqvist/learnharness/pull/761), PR head `40278d7c6f709beac6ede83f5f545de93181e2b4`. Includes adaptations for Joao v0.7.4, including TypeBox imports, settings, tracing, and build dependencies. |
+| `2e723efc` | Existing local ACP identity: `clientInfo.name = "zed"`, version `1.30.2`, used consistently for initialization, authentication, and runtime probes. This is a pinned local customization, not automatic detection of an installed Zed editor. |
+| `a1914477` | Existing Windows test adjustments: launch the fake ACP process through Node and set the working directory for its child processes. |
+| `e50ac869` | Windows sign-in detection: in addition to the file-based profile, check for the `gemini:antigravity` Credential Manager entry. The same check is used for status and provider availability. Only metadata is read. Presence does not verify account identity or a successful model request. |
+| `b5efebaf` | Four unchanged Windows launcher source files and documentation of the existing installation layout. |
 
-Die Änderungen wurden nachträglich aus dem installierten Quellstand rekonstruiert. Diese Commit-Reihenfolge trennt die Übertragungsschritte; sie behauptet keine ursprüngliche Entwicklungshistorie. Vor den Dokumentationsergänzungen stimmen alle 71 fachlich geänderten App-Dateien im Windows-Arbeitsverzeichnis per SHA-256 mit der installierten Anwendung überein. Die vier Starterquellen sind ebenfalls bytegleich. Git normalisiert bei diesen Textdateien gegebenenfalls CRLF zu LF; auch die gespeicherten Git-Inhalte wurden unter Berücksichtigung dieser Zeilenenden geprüft. Erzeugte Build-Dateien gehören nicht zu diesem Vergleich.
+The changes were reconstructed from the installed source. This commit sequence separates the porting steps; it does not represent the original development chronology. Before the documentation additions, all 71 substantively changed app files in the Windows working directory matched the installed application by SHA-256. The four launcher sources were also byte-identical. Git may normalize CRLF to LF in these text files; the stored Git contents were also checked with that normalization taken into account. Generated build files are excluded from this comparison.
 
-Die aktuelle Anleitung unter [Antigravity](antigravity.md) beschreibt die feste Kennung und die Windows-Anmeldung. Die ADRs dokumentieren die ursprünglichen Entscheidungen des übernommenen PRs; ihre Aussagen zur damaligen Kennung sind durch die oben aufgeführte lokale Anpassung überholt.
+The current [Antigravity guide](antigravity.md) describes the fixed identity and Windows sign-in detection. The ADRs record the original decisions in the imported PR; their statements about the former client identity are superseded by the local customization listed above.
 
-## Windows-Desktop
+## Windows desktop
 
-Siehe [Windows-Wechselstarter](../tools/windows-launcher/README.md) für Verzeichnislayout, Node/Electron-Versionen, Kompilierung und gemeinsamen Lernstand. Die Quellen sind kein neuer Installer. Laufzeiten, fertige EXE, Lernstand, Profile, Zugangsdaten, Backups und lokale Protokolle sind nicht veröffentlicht.
+See the [Windows launcher guide](../tools/windows-launcher/README.md) for the directory layout, Node/Electron versions, compilation, and shared learning data. These sources are not a new installer. Runtimes, compiled executables, learning data, profiles, credentials, backups, and local logs are not published.
 
-Dieses Repository veröffentlicht zunächst nur Quellcode. Es gibt keinen eigenen Binärrelease. Die geerbte Electron-Paketkonfiguration verweist weiterhin auf Joao als Updatequelle und verwendet die bisherige App-ID. Vor einem eigenen Installer oder Updatekanal muss diese Konfiguration gesondert geprüft werden; sie wurde für die Sicherung der bestehenden Anpassungen nicht verändert.
+This repository initially publishes source code only, with no separate binary release. The inherited Electron packaging configuration still points to Joao as the update source and retains the existing app ID. Review that configuration separately before publishing a dedicated installer or update channel; it was left unchanged when preserving these customizations.
 
-## Später auf das Original übertragen
+## Porting to the original project later
 
-Die lokale Arbeitskopie verwendet `origin` für diesen Fork, `joao` für JoaoLuz-pixel/learnharness und `upstream` für amosblomqvist/learnharness. Bei einem neuen Clone sind die beiden zusätzlichen Remotes lokal einzurichten:
+The local working copy uses `origin` for this fork, `joao` for JoaoLuz-pixel/learnharness, and `upstream` for amosblomqvist/learnharness. After a fresh clone, configure the two additional remotes locally:
 
 ```sh
 git remote add joao https://github.com/JoaoLuz-pixel/learnharness.git
 git remote add upstream https://github.com/amosblomqvist/learnharness.git
 ```
 
-Für die spätere Portierung auf den dann aktuellen Originalstand:
+To port the changes to the original project's current version at a later date:
 
 ```sh
 git fetch upstream
@@ -48,32 +48,32 @@ git cherry-pick b023a021
 git cherry-pick 2e723efc
 git cherry-pick a1914477
 git cherry-pick e50ac869
-# Optional: das bisherige Windows-Installationslayout mit übernehmen.
+# Optional: include the existing Windows installation layout.
 git cherry-pick b5efebaf
 ```
 
-Vor jedem Schritt prüfen, ob die jeweilige Funktion inzwischen im Original vorhanden ist. Konflikte müssen gegen dessen aktuelle Schnittstellen aufgelöst und getestet werden. Der erste Port-Commit enthält Anpassungen an Joao v0.7.4 und ist daher nicht als konfliktfrei auf beliebige Originalversionen übertragbar ausgewiesen. Anschließend mit einer Kopie des Lernstands testen, einschließlich gespeicherter Bildantworten, bevor die installierte Anwendung umgestellt wird.
+Before each step, check whether the original project already includes the feature. Resolve conflicts against its current interfaces and test the result. The first port commit includes adaptations specific to Joao v0.7.4, so it is not guaranteed to apply cleanly to arbitrary versions of the original project. Then test with a copy of the learning data, including saved image answers, before switching the installed application.
 
-## Prüfung dieser Veröffentlichung
+## Publication validation
 
-Geprüft am 28. November 2026 unter Windows x64 mit Node.js 26.13.1 in einer separaten Arbeitskopie und mit getrennten Daten-/Authentifizierungspfaden:
+Validated on November 28, 2026, on Windows x64 with Node.js 26.13.1, using a separate working copy and isolated data/authentication paths:
 
-- `npm ci`: erfolgreich, einschließlich der festgeschriebenen neuen ACP-Abhängigkeiten. Der Electron-Binärdownload wurde für diese reine Quellcode-/Serverprüfung mit `ELECTRON_SKIP_BINARY_DOWNLOAD=1` ausgelassen.
-- `npm run plugins:setup`: alle fünf Plug-in-Pakete erfolgreich vorbereitet.
-- `npm run typecheck`: erfolgreich nach abgeschlossenem Plug-in-Setup.
-- `npm run build`: erfolgreich, einschließlich Core-Plug-ins, Authoring-Paket, Next.js-Kompilierung, TypeScript-Prüfung und Routengenerierung.
-- Windows-Starter: PowerShell-Parser und `node --check` erfolgreich; C#-Quelle mit dem vorhandenen .NET-Framework-Compiler erfolgreich als temporäre Windows-EXE kompiliert, ohne sie zu starten.
+- `npm ci`: passed, including the pinned new ACP dependencies. The Electron binary download was skipped with `ELECTRON_SKIP_BINARY_DOWNLOAD=1` for this source/server validation.
+- `npm run plugins:setup`: all five plugin packages prepared successfully.
+- `npm run typecheck`: passed after plugin setup completed.
+- `npm run build`: passed, including core plugins, the authoring package, Next.js compilation, TypeScript checks, and route generation.
+- Windows launcher: PowerShell parsing and `node --check` passed; the C# source compiled successfully into a temporary Windows executable using the existing .NET Framework compiler, without launching it.
 
-Die fokussierte Testsuite umfasst alle `antigravity*.test.ts`/`.tsx` sowie `empty-response-guard.test.ts`, `provider-tracing.test.ts` und `settings-body.test.ts`. Ausgeführt mit `NODE_ENV=test`, `node --import tsx --test --test-reporter=tap --test-timeout=45000 --test-concurrency=3 --test-force-exit`, derselben Node-Version und denselben festgeschriebenen Abhängigkeiten für alle Vergleichsstände:
+The focused test suite includes all `antigravity*.test.ts`/`.tsx` files plus `empty-response-guard.test.ts`, `provider-tracing.test.ts`, and `settings-body.test.ts`. It ran with `NODE_ENV=test`, `node --import tsx --test --test-reporter=tap --test-timeout=45000 --test-concurrency=3 --test-force-exit`, the same Node version, and the same pinned dependencies across all compared versions:
 
-| Stand | Bestanden | Fehlgeschlagen |
+| Version | Passed | Failed |
 | --- | ---: | ---: |
-| Ursprünglicher Port `b023a021` | 100 | 59 |
-| Vor Keyring-Korrektur `a1914477` | 108 | 51 |
-| Veröffentlichter Anwendungscode | 108 | 51 |
+| Initial port `b023a021` | 100 | 59 |
+| Before the keyring fix, `a1914477` | 108 | 51 |
+| Published application code | 108 | 51 |
 
-Die 51 fehlgeschlagenen Testnamen sind vor und nach der Keyring-Korrektur identisch. Es gibt in diesem Vergleich keine neu fehlgeschlagenen Tests. Acht zuvor fehlgeschlagene ACP-Client-Tests bestehen durch die bereits vorhandenen Windows-Fixture-Anpassungen. Alle zehn ACP-Client-Tests bestehen im Endstand. Die verbleibenden Fehler betreffen unter anderem Windows-Fixtures mit `spawn EFTYPE`; dies ist ausdrücklich kein vollständig grüner Testlauf und kein Ergebnis der gesamten Repository-Testsuite.
+The 51 failing test names are identical before and after the keyring fix. This comparison found no newly failing tests. Eight previously failing ACP client tests pass with the existing Windows fixture adjustments. All ten ACP client tests pass in the final version. Remaining failures include Windows fixtures reporting `spawn EFTYPE`; this is explicitly not an all-green run or a result for the entire repository test suite.
 
-Die Installation des unveränderten `ui-showcase`-Plug-ins meldete drei npm-Audit-Funde mit Schweregrad „high“. Abhängigkeiten wurden für diese Quellstandsicherung nicht aktualisiert. Sandbox-bedingte Installationsfehler wurden durch Wiederholung derselben Installation außerhalb der Sandbox behoben; der anfängliche Typecheck vor vollständigem Plug-in-Setup zählt nicht als abgeschlossene Validierung.
+Installing the unchanged `ui-showcase` plugin reported three npm audit findings rated "high". Dependencies were not upgraded as part of preserving this source snapshot. Sandbox-related installation errors were resolved by repeating the same installation outside the sandbox; the initial typecheck attempted before plugin setup completed is not counted as completed validation.
 
-Es wurden keine echten Modellanfragen durchgeführt. Kontoidentität, erfolgreiche Inferenz, Tokenablauf und Logout sind durch diese Veröffentlichung nicht neu geprüft. Die produktive Installation und der echte Lernstand wurden nicht verändert.
+No real model requests were made. Account identity, successful inference, token expiry, and logout were not revalidated for this publication. The production installation and actual learning data were not changed.
