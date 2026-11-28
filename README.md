@@ -1,3 +1,13 @@
+# LearnHarness: Windows- und Antigravity-Anpassungen
+
+Dieser Fork von **LukasMRiedl** sichert die lokalen Anpassungen auf Basis von **JoaoLuz-pixel/learnharness v0.7.4**: Antigravity ACP aus PR #761, die bestehende ACP-Kennung, Windows-Anmeldestatus und Desktop-Wechselstarter. Die Änderungen sind in getrennten Commits für eine spätere Übertragung auf das Original festgehalten.
+
+**[Änderungen und Übertragungsanleitung](docs/local-fork-changes.md)** · **[Direkter Vergleich zur Basis](https://github.com/LukasMRiedl/learnharness/compare/baseline/joao-v0.7.4...custom/windows-antigravity)** · **[Windows-Starter](tools/windows-launcher/README.md)**
+
+Dies ist eine Quellcode-Veröffentlichung ohne eigenen Binärrelease. Die folgende Projektbeschreibung und ihre Downloadlinks stammen aus Joãos Basisversion; dort heruntergeladene Builds enthalten unsere zusätzlichen Änderungen nicht. Urheberschaft und AGPL-3.0-only-Lizenz bleiben erhalten; siehe [NOTICE.md](NOTICE.md).
+
+---
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lh_banner_dark.png">

@@ -1,5 +1,13 @@
 # Notice
 
+## Additional local changes published by LukasMRiedl
+
+On 2026-11-28, [LukasMRiedl](https://github.com/LukasMRiedl) published the existing local Windows and Antigravity changes on top of JoaoLuz-pixel's v0.7.4 (`e7ff76282e219808aa77452dd1433668a41cd618`). The Antigravity provider is based on [PR #761 by Ignacio Ledesma](https://github.com/amosblomqvist/learnharness/pull/761), head `40278d7c6f709beac6ede83f5f545de93181e2b4`. Credit for that implementation remains with its author.
+
+The local additions preserve a fixed ACP client identity, Windows test-fixture adjustments, Windows credential-store sign-in detection, and a desktop switcher. See [the dated change list and porting guide](docs/local-fork-changes.md) for individual commits and validation limits. These modifications retain AGPL-3.0-only. Source for this derivative is available at [LukasMRiedl/learnharness](https://github.com/LukasMRiedl/learnharness); no binary release is published with this snapshot.
+
+The notice below is retained from Joao's base version and describes that upstream fork, its credits and releases.
+
 ## This is a modified version of LearnHarness
 
 This repository is an **unofficial fork** of **[LearnHarness](https://github.com/amosblomqvist/learnharness)** ([learnharness.ai](https://learnharness.ai)), created by **Amos Blomqvist** and developed with its contributors. The fork is maintained by [JoaoLuz-pixel](https://github.com/JoaoLuz-pixel). It is not affiliated with or endorsed by the original project, and all credit for LearnHarness itself belongs to its author and contributors.
