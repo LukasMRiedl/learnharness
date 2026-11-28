@@ -21,6 +21,8 @@ installation-directory/
 
 The application requires `.next\BUILD_ID` and `node_modules\next\dist\bin\next` in the fork directory. The original app is expected at `%LOCALAPPDATA%\Programs\learnharness\LearnHarness.exe`. Shared learning data must already exist at `%APPDATA%\LearnHarness\data`.
 
+Build the app with `npm run build` in its final installation directory, using the portable Node runtime. Next.js 16.4.6 creates Windows junctions under `.next/node_modules` that target packages in that directory's `node_modules`. A recursive file copy of `.next` from another checkout can turn those junctions into ordinary directories and break transitive dependency resolution; this was reproduced with Shiki and `@shikijs/core`. Keep the previous build for rollback, rebuild at the destination, and verify that the home page responds successfully before accepting the desktop update.
+
 ## Build and use the launcher
 
 Run the following in the installation directory to build the graphical launcher with the Windows .NET Framework C# compiler:
