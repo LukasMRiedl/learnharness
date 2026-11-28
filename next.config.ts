@@ -62,6 +62,7 @@ const nextConfig: NextConfig = {
 	outputFileTracingExcludes: {
 		"*": [
 			"**/data/**/*",
+			"**/antigravity-profile/**/*",
 			"**/.lh-sync/**/*",
 			"**/.lh-device/**/*",
 			"auth.json",
