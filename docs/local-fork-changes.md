@@ -24,6 +24,14 @@ The changes were reconstructed from the installed source. This commit sequence s
 
 The current [Antigravity guide](antigravity.md) describes the fixed identity and Windows sign-in detection. The ADRs record the original decisions in the imported PR; their statements about the former client identity are superseded by the local customization listed above.
 
+## Subsequent ACP tool-permission fix
+
+The CLI can discover tools yet fail to execute them because the imported permission matcher expects MCP metadata that `agy` 1.5.18 does not send. The CLI instead supplies the qualified `toolCall.name`. The fix accepts an exact declared LearnHarness tool name on the active ACP session, preserves the existing structured metadata contract, and rejects conflicting identities. CLI processes also use Google's documented `--process-per-session` flag for HTTP MCP support.
+
+The regression fixture now covers both permission formats, including returning a tool result into the parked conversation. Stream tests launch the fake runtime through Node so they execute on Windows. Typecheck, the production build, and all 11 stream tests pass. The broader publication suite now has 118 passing and 43 failing tests (previously 108 and 51); no newly failing test names were introduced. The remaining failures are pre-existing and this is not an all-green repository test result.
+
+Real `agy` 1.5.18 tests with Gemini 4 Neon and Claude Opus 5.5 each completed an isolated `ask_user_question` call, waited for a synthetic answer, and returned the random value supplied only through that tool result. These tests used the production stream implementation without changing the user's learning data. The historical publication-only results below remain a record of the original snapshot.
+
 ## Windows desktop
 
 See the [Windows launcher guide](../tools/windows-launcher/README.md) for the directory layout, Node/Electron versions, compilation, and shared learning data. These sources are not a new installer. Runtimes, compiled executables, learning data, profiles, credentials, backups, and local logs are not published.

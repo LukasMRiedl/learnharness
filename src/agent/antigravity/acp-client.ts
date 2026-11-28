@@ -216,6 +216,7 @@ export interface AcpPermissionRequestParams {
 	sessionId?: string;
 	toolCall?: {
 		toolCallId?: string;
+		name?: string;
 		title?: string;
 		kind?: string;
 		_meta?: {

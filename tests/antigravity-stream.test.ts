@@ -23,9 +23,9 @@ function fakeRuntime(version = "1.5.2"): ResolvedAntigravityRuntime {
 	return {
 		source: "managed",
 		kind: "acp-server",
-		executablePath: FAKE_ACP,
+		executablePath: process.execPath,
 		harnessPath: "/tmp/localharness_external",
-		args: [],
+		args: [FAKE_ACP],
 		version,
 	};
 }
@@ -184,7 +184,7 @@ test("createAntigravityStream executes declared LearnHarness MCP tools, rejects 
 			streamFn(testModel(), initialCtx, { sessionId: "chat-mcp" }),
 		);
 		const step1Done = step1Events.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
-		assert.equal(step1Done.reason, "toolUse");
+		assert.equal(step1Done.reason, "toolUse", JSON.stringify(step1Done));
 		const toolCallBlock = step1Done.message.content.find((b) => b.type === "toolCall");
 		assert.ok(toolCallBlock && toolCallBlock.type === "toolCall");
 		assert.equal(toolCallBlock.name, "probe_check");
@@ -393,7 +393,26 @@ test("isDeclaredLearnHarnessMcpPermission authorizes only declared learnharness 
 	);
 });
 
-test("createAntigravityStream approves learnharness MCP permission requests and declines other MCP servers", async () => {
+test("isDeclaredLearnHarnessMcpPermission recognizes CLI names without trusting display text", () => {
+	const declared = new Set(["explain", "ask_user_question"]);
+	// Recorded agy 1.5.18 permission shape: a qualified name, without _meta.
+	const toolCall = { toolCallId: "call-1", name: "mcp_learnharness_explain", title: "Run mcp_learnharness_explain", kind: "other", status: "pending" };
+	assert.equal(isDeclaredLearnHarnessMcpPermission({ sessionId: "sess-1", toolCall }, declared, "sess-1"), true);
+	for (const name of ["explain", "run_command", "mcp_other_explain", "mcp_learnharness_explain_extra", "mcp_learnharness_undeclared", "mcp_learnharness_explain "]) {
+		assert.equal(isDeclaredLearnHarnessMcpPermission({ sessionId: "sess-1", toolCall: { ...toolCall, name } }, declared, "sess-1"), false, name);
+	}
+	assert.equal(isDeclaredLearnHarnessMcpPermission({ sessionId: "sess-1", toolCall: { title: toolCall.title } }, declared, "sess-1"), false);
+	for (const sessionId of [undefined, "", "other-session"]) {
+		assert.equal(isDeclaredLearnHarnessMcpPermission({ sessionId, toolCall }, declared, "sess-1"), false);
+		assert.equal(isDeclaredLearnHarnessMcpPermission({ sessionId: "sess-1", toolCall }, declared, sessionId), false);
+	}
+	for (const _meta of [{}, { is_mcp_tool_call: true, mcp: { server: "other", tool: "explain" } }]) {
+		assert.equal(isDeclaredLearnHarnessMcpPermission({ sessionId: "sess-1", toolCall: { ...toolCall, _meta } }, declared, "sess-1"), false);
+	}
+});
+
+for (const permissionFormat of ["metadata", "cli-name"]) {
+test(`createAntigravityStream approves declared MCP permissions (${permissionFormat}), returns results and declines other servers`, async () => {
 	const root = makeTempRoot();
 	const authFile = path.join(root, "auth.json");
 
@@ -417,6 +436,7 @@ test("createAntigravityStream approves learnharness MCP permission requests and 
 			FAKE_ACP_RECORD_EVENTS: "1",
 			FAKE_ACP_STREAM_MODE: "mcp-tool",
 			FAKE_ACP_REQUIRE_MCP_PERMISSION: "1",
+			FAKE_ACP_PERMISSION_FORMAT: permissionFormat,
 			FAKE_ACP_TOOL_NAME: "submit_findings",
 			FAKE_ACP_TOOL_ARGS_JSON: JSON.stringify({ topic: "tcp" }),
 		};
@@ -434,7 +454,7 @@ test("createAntigravityStream approves learnharness MCP permission requests and 
 		);
 		const step1Events = await collectEvents(allowedStream);
 		const step1Done = step1Events.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
-		assert.equal(step1Done.reason, "toolUse");
+		assert.equal(step1Done.reason, "toolUse", JSON.stringify(step1Done));
 		const toolCall = step1Done.message.content.find((b) => b.type === "toolCall");
 		assert.ok(toolCall && toolCall.type === "toolCall");
 		assert.equal(toolCall.name, "submit_findings");
@@ -492,6 +512,7 @@ test("createAntigravityStream approves learnharness MCP permission requests and 
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
+}
 
 test("createAntigravityStream prefers single-call usage_update.used over larger multi-call cumulative PromptResponse.usage", async () => {
 	const root = makeTempRoot();
@@ -567,8 +588,8 @@ test("createAntigravityStream works with kind='cli' (agy 1.5.10), antigravity-oa
 			resolveRuntime: () => ({
 				source: "cli",
 				kind: "cli",
-				executablePath: FAKE_ACP,
-				args: ["acp"],
+				executablePath: process.execPath,
+				args: [FAKE_ACP, "acp"],
 				version: "1.5.10",
 			}),
 			ensureProfile: () => profileDir,
@@ -591,7 +612,7 @@ test("createAntigravityStream works with kind='cli' (agy 1.5.10), antigravity-oa
 		const recordedArgv = JSON.parse(
 			fs.readFileSync(path.join(profileDir, "antigravity-acp", "last-argv.json"), "utf8"),
 		) as { argv: string[] };
-		assert.deepEqual(recordedArgv.argv, ["acp", "--gemini-dir", profileDir, "--app-data-dir", "antigravity-acp"]);
+		assert.deepEqual(recordedArgv.argv, ["acp", "--process-per-session", "--gemini-dir", profileDir, "--app-data-dir", "antigravity-acp"]);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
@@ -681,7 +702,7 @@ test("createAntigravityStream nudges once in-session on thinking-only stopReason
 		);
 		const step1Done = step1Events.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
 		assert.equal(step1Done.type, "done");
-		assert.equal(step1Done.reason, "toolUse");
+		assert.equal(step1Done.reason, "toolUse", JSON.stringify(step1Done));
 		const toolCall = step1Done.message.content.find((b) => b.type === "toolCall");
 		assert.ok(toolCall && toolCall.type === "toolCall");
 		assert.equal(toolCall.name, "probe_check");

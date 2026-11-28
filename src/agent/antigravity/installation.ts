@@ -684,16 +684,20 @@ export function buildProbeEnvironment(options: {
 	return buildAntigravityEnvironment(options);
 }
 
-/** Appends `--gemini-dir <profileDir> --app-data-dir antigravity-acp` for
- *  `agy` / `antigravity` CLI runtimes, which ignore `GEMINI_HOME`. */
+/** Enables HTTP MCP session workers for CLI runtimes and supplies explicit
+ *  profile paths because `agy` / `antigravity` ignore `GEMINI_HOME`. */
 export function antigravityRuntimeArgs(
 	runtime: Pick<ResolvedAntigravityRuntime, "kind" | "args">,
 	profileDir?: string,
 ): string[] {
 	const args = [...runtime.args];
-	if (runtime.kind !== "cli" || !profileDir) {
+	if (runtime.kind !== "cli") {
 		return args;
 	}
+	if (!args.includes("--process-per-session")) {
+		args.push("--process-per-session");
+	}
+	if (!profileDir) return args;
 	if (!args.some((arg) => arg === "--gemini-dir" || arg.startsWith("--gemini-dir="))) {
 		args.push("--gemini-dir", profileDir);
 	}

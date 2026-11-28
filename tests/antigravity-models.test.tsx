@@ -356,7 +356,7 @@ test("discoverAntigravityModels works with kind='cli' (agy 1.5.10) using --gemin
 	const recordedArgv = JSON.parse(
 		fs.readFileSync(path.join(profileDir, "antigravity-acp", "last-argv.json"), "utf8"),
 	) as { argv: string[] };
-	assert.deepEqual(recordedArgv.argv, ["acp", "--gemini-dir", profileDir, "--app-data-dir", "antigravity-acp"]);
+	assert.deepEqual(recordedArgv.argv, ["acp", "--process-per-session", "--gemini-dir", profileDir, "--app-data-dir", "antigravity-acp"]);
 });
 
 test("discoverAntigravityModels on kind='acp-server' captures usage_update.size per model, resolves initial model via session/new or backfill, and keeps unknown limits null", async () => {

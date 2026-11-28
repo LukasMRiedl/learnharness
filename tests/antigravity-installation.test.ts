@@ -647,21 +647,25 @@ test("installManagedAntigravityRuntime forwards options.env to default ACP initi
 	assert.equal(installed.runtime.source, "managed");
 });
 
-test("antigravityRuntimeArgs adds --gemini-dir and --app-data-dir only for cli runtimes without duplicating flags", () => {
+test("antigravityRuntimeArgs enables CLI session workers and adds profile flags without duplicates", () => {
 	assert.deepEqual(
 		antigravityRuntimeArgs({ kind: "acp-server", args: ["--uid="] }, "/tmp/profile"),
 		["--uid="],
 	);
 	assert.deepEqual(
 		antigravityRuntimeArgs({ kind: "cli", args: ["acp"] }, "/tmp/profile"),
-		["acp", "--gemini-dir", "/tmp/profile", "--app-data-dir", "antigravity-acp"],
+		["acp", "--process-per-session", "--gemini-dir", "/tmp/profile", "--app-data-dir", "antigravity-acp"],
+	);
+	assert.deepEqual(
+		antigravityRuntimeArgs({ kind: "cli", args: ["acp"] }),
+		["acp", "--process-per-session"],
 	);
 	assert.deepEqual(
 		antigravityRuntimeArgs(
-			{ kind: "cli", args: ["acp", "--gemini-dir=/already", "--app-data-dir", "custom"] },
+			{ kind: "cli", args: ["acp", "--process-per-session", "--gemini-dir=/already", "--app-data-dir", "custom"] },
 			"/tmp/profile",
 		),
-		["acp", "--gemini-dir=/already", "--app-data-dir", "custom"],
+		["acp", "--process-per-session", "--gemini-dir=/already", "--app-data-dir", "custom"],
 	);
 });
 

@@ -80,8 +80,15 @@ export function isDeclaredLearnHarnessMcpPermission(
 	declaredToolNames: ReadonlySet<string>,
 	expectedSessionId?: string | null,
 ): boolean {
-	if (expectedSessionId && typeof params.sessionId === "string" && params.sessionId !== expectedSessionId) {
+	if (!expectedSessionId || params.sessionId !== expectedSessionId) {
 		return false;
+	}
+	// agy CLI sends the qualified tool name without the ACP server's MCP metadata.
+	// Explicit metadata remains authoritative; never rescue a conflicting identity.
+	if (params.toolCall?._meta === undefined) {
+		return [...declaredToolNames].some(
+			(name) => params.toolCall?.name === `mcp_${ANTIGRAVITY_MCP_SERVER_NAME}_${name}`,
+		);
 	}
 	const meta = isPlainRecord(params.toolCall?._meta) ? params.toolCall._meta : null;
 	if (!meta || meta.is_mcp_tool_call !== true) return false;
@@ -465,6 +472,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			platform: this.platform,
 			spawnProcess: input.spawnProcess,
 			approvePermission: (params) =>
+				!this.stopping && !this.closed &&
 				isDeclaredLearnHarnessMcpPermission(params, declaredToolNames, this.acpSessionId),
 			onSessionUpdate: (_sid, update) => {
 				if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {

@@ -309,7 +309,7 @@ test("client.close closes stdin cleanly first and escalates directly to SIGKILL 
 	}
 });
 
-test("spawnAcpClient passes --gemini-dir/--app-data-dir and refreshes keyring marker for cli runtimes only", async () => {
+test("spawnAcpClient enables CLI session workers, passes profile flags, and refreshes the keyring marker", async () => {
 	const root = makeTempRoot();
 	const geminiHome = path.join(root, "profile");
 	const tempDir = path.join(root, "tmp");
@@ -346,7 +346,7 @@ test("spawnAcpClient passes --gemini-dir/--app-data-dir and refreshes keyring ma
 		const recorded = JSON.parse(
 			fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-argv.json"), "utf8"),
 		) as { argv: string[] };
-		assert.deepEqual(recorded.argv, ["acp", "--gemini-dir", geminiHome, "--app-data-dir", "antigravity-acp"]);
+		assert.deepEqual(recorded.argv, ["acp", "--process-per-session", "--gemini-dir", geminiHome, "--app-data-dir", "antigravity-acp"]);
 	} finally {
 		await client.close();
 		fs.rmSync(root, { recursive: true, force: true });

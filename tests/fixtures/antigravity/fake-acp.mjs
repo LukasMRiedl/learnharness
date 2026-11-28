@@ -1142,13 +1142,15 @@ rl.on("line", (line) => {
 							title: `learnharness_${toolName}`,
 							kind: "other",
 							status: "pending",
-							_meta: {
+							...(process.env.FAKE_ACP_PERMISSION_FORMAT === "cli-name" ? {
+								name: `mcp_${process.env.FAKE_ACP_MCP_SERVER_NAME ?? "learnharness"}_${toolName}`,
+							} : { _meta: {
 								is_mcp_tool_call: true,
 								mcp: {
 									server: process.env.FAKE_ACP_MCP_SERVER_NAME ?? "learnharness",
 									tool: toolName,
 								},
-							},
+							} }),
 						},
 						options: [
 							{ optionId: "allow_always", name: "Allow Always", kind: "allow_always" },
