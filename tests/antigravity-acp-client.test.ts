@@ -12,6 +12,7 @@ import {
 import { buildAntigravityEnvironment } from "../src/agent/antigravity/profile.ts";
 
 const FAKE_ACP = path.resolve(import.meta.dirname, "fixtures", "antigravity", "fake-acp.mjs");
+const fakeAcpCommand = { executablePath: process.execPath, args: [FAKE_ACP] };
 
 function makeTempRoot(prefix = "lh-agy-acp-"): string {
 	return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -61,7 +62,7 @@ test("spawnAcpClient handles initialize, session/new metadata/disabledTools, con
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { executablePath: FAKE_ACP, args: [], version: "1.5.0" },
+		runtime: { ...fakeAcpCommand, version: "1.5.0" },
 		onPermissionRequest: (params) => {
 			seenPermissions.push(params);
 		},
@@ -147,7 +148,7 @@ test("spawnAcpClient selects allow_once only when approvePermission returns true
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { executablePath: FAKE_ACP, args: [], version: "1.4.5" },
+		runtime: { ...fakeAcpCommand, version: "1.4.5" },
 		approvePermission: () => true,
 	});
 
@@ -188,7 +189,7 @@ test("spawnAcpClient surfaces AcpRpcError with IPv6 context on Linux stderr fail
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { executablePath: FAKE_ACP, args: [], version: "1.5.2" },
+		runtime: { ...fakeAcpCommand, version: "1.5.2" },
 		platform: "linux",
 	});
 
@@ -228,7 +229,7 @@ test("spawnAcpClient enforces disabledTools=['run_workflow','search_web'] on ses
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { executablePath: FAKE_ACP, args: [], version: "1.5.2" },
+		runtime: { ...fakeAcpCommand, version: "1.5.2" },
 	});
 
 	try {
@@ -287,7 +288,7 @@ test("client.close closes stdin cleanly first and escalates directly to SIGKILL 
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { executablePath: FAKE_ACP, args: [], version: "1.5.2" },
+		runtime: { ...fakeAcpCommand, version: "1.5.2" },
 	});
 
 	try {
@@ -331,7 +332,7 @@ test("spawnAcpClient passes --gemini-dir/--app-data-dir and refreshes keyring ma
 		cwd,
 		env,
 		profileDir: geminiHome,
-		runtime: { kind: "cli", executablePath: FAKE_ACP, args: ["acp"], version: "1.5.10" },
+		runtime: { ...fakeAcpCommand, kind: "cli", args: [FAKE_ACP, "acp"], version: "1.5.10" },
 	});
 
 	try {
@@ -377,7 +378,7 @@ test("spawnAcpClient reports isStdoutDrained() === false on premature stdout des
 		const client = spawnAcpClient({
 			cwd,
 			env,
-			runtime: { executablePath: FAKE_ACP, args: [], version: "1.5.2" },
+			runtime: { ...fakeAcpCommand, version: "1.5.2" },
 		});
 
 		try {
@@ -433,7 +434,7 @@ test("spawnAcpClient.close settles promptly as undrained if stdout is destroyed 
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { executablePath: FAKE_ACP, args: [], version: "1.5.2" },
+		runtime: { ...fakeAcpCommand, version: "1.5.2" },
 	});
 
 	try {

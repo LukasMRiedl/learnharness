@@ -674,6 +674,7 @@ rl.on("line", (line) => {
 						],
 						{
 							detached: true,
+							cwd: import.meta.dirname,
 							stdio: ["ignore", 1, "ignore"],
 							env: {
 								...process.env,
@@ -689,6 +690,7 @@ rl.on("line", (line) => {
 						["-e", "setTimeout(() => process.exit(0), Number(process.env.FAKE_ACP_POST_EXIT_HOLD_MS));"],
 						{
 							detached: true,
+							cwd: import.meta.dirname,
 							stdio: ["ignore", 1, "ignore"],
 							env: {
 								...process.env,
