@@ -3,7 +3,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import packageMetadata from "../package.json" with { type: "json" };
 import {
 	AcpRpcError,
 	clientInfoForRuntime,
@@ -18,12 +17,12 @@ function makeTempRoot(prefix = "lh-agy-acp-"): string {
 	return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test("clientInfoForRuntime uses zed 0.0.0 below 1.5.1 and learnharness package version at or above 1.5.1", () => {
-	assert.deepEqual(clientInfoForRuntime({ version: null }), { name: "zed", version: "0.0.0" });
-	assert.deepEqual(clientInfoForRuntime({ version: "1.4.5" }), { name: "zed", version: "0.0.0" });
-	assert.deepEqual(clientInfoForRuntime({ version: "1.5.0" }), { name: "zed", version: "0.0.0" });
-	assert.deepEqual(clientInfoForRuntime({ version: "1.5.1" }), { name: "learnharness", version: packageMetadata.version });
-	assert.deepEqual(clientInfoForRuntime({ version: "1.6.0" }), { name: "learnharness", version: packageMetadata.version });
+test("clientInfoForRuntime always uses the current stable Zed identity", () => {
+	assert.deepEqual(clientInfoForRuntime({ version: null }), { name: "zed", version: "1.30.2" });
+	assert.deepEqual(clientInfoForRuntime({ version: "1.4.5" }), { name: "zed", version: "1.30.2" });
+	assert.deepEqual(clientInfoForRuntime({ version: "1.5.0" }), { name: "zed", version: "1.30.2" });
+	assert.deepEqual(clientInfoForRuntime({ version: "1.5.1" }), { name: "zed", version: "1.30.2" });
+	assert.deepEqual(clientInfoForRuntime({ version: "1.6.0" }), { name: "zed", version: "1.30.2" });
 });
 
 test("formatAntigravityError adds Linux IPv6 remediation hint on AF_INET6 / enforce_kernel_ipv6_support", () => {
@@ -99,7 +98,7 @@ test("spawnAcpClient handles initialize, session/new metadata/disabledTools, con
 				};
 			};
 		};
-		assert.deepEqual(recordedSessionNew.initParams.clientInfo, { name: "zed", version: "0.0.0" });
+		assert.deepEqual(recordedSessionNew.initParams.clientInfo, { name: "zed", version: "1.30.2" });
 		assert.deepEqual(recordedSessionNew.initParams.clientCapabilities, {
 			fs: { readTextFile: false, writeTextFile: false },
 			terminal: false,

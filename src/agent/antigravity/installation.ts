@@ -8,7 +8,6 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import yauzl from "yauzl";
 import { PATHS } from "../../../config.ts";
-import packageMetadata from "../../../package.json" with { type: "json" };
 import { externalCliEnv } from "../../core/auth-env.ts";
 import type {
 	AntigravityAuthState,
@@ -17,6 +16,7 @@ import type {
 	AntigravityStatus,
 } from "../../core/contracts/antigravity.ts";
 import {
+	ANTIGRAVITY_ACP_CLIENT_INFO,
 	ANTIGRAVITY_INIT_PROBE_TIMEOUT_MS,
 	ANTIGRAVITY_MINIMUM_CLI_VERSION,
 	ANTIGRAVITY_VERSION_TIMEOUT_MS,
@@ -848,7 +848,7 @@ export async function probeAntigravityInitialize(
 				method: "initialize",
 				params: {
 					protocolVersion: 1,
-					clientInfo: { name: "learnharness", version: packageMetadata.version },
+					clientInfo: ANTIGRAVITY_ACP_CLIENT_INFO,
 					clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
 				},
 			});

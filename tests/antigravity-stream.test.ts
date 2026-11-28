@@ -127,7 +127,7 @@ test("createAntigravityStream translates thinking/text chunks, usage, cliContext
 			initParams: { clientInfo: { name: string; version: string }; clientCapabilities: { fs: { readTextFile: boolean; writeTextFile: boolean }; terminal: boolean } };
 			sessionNewParams: { _meta: { antigravity: { disabledTools: string[]; systemPrompt?: { append: string } } } };
 		};
-		assert.deepEqual(recordedSession.initParams.clientInfo, { name: "zed", version: "0.0.0" });
+		assert.deepEqual(recordedSession.initParams.clientInfo, { name: "zed", version: "1.30.2" });
 		assert.deepEqual(recordedSession.initParams.clientCapabilities, {
 			fs: { readTextFile: false, writeTextFile: false },
 			terminal: false,

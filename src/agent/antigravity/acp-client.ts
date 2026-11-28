@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as readline from "node:readline";
-import packageMetadata from "../../../package.json" with { type: "json" };
 import {
+	ANTIGRAVITY_ACP_CLIENT_INFO,
 	ANTIGRAVITY_DISABLED_TOOLS,
 	ANTIGRAVITY_INIT_PROBE_TIMEOUT_MS,
 	ANTIGRAVITY_LOGOUT_TIMEOUT_MS,
@@ -12,7 +12,7 @@ import {
 } from "./constants.ts";
 import {
 	antigravityRuntimeArgs,
-	compareSemver,
+
 	type AntigravityRuntimeKind,
 	type ResolvedAntigravityRuntime,
 } from "./installation.ts";
@@ -269,11 +269,8 @@ export function formatAntigravityError(
 	return message;
 }
 
-export function clientInfoForRuntime(runtime: Pick<ResolvedAntigravityRuntime, "version">): AcpClientInfo {
-	if (!runtime.version || compareSemver(runtime.version, "1.5.1") < 0) {
-		return { name: "zed", version: "0.0.0" };
-	}
-	return { name: "learnharness", version: packageMetadata.version };
+export function clientInfoForRuntime(_runtime: Pick<ResolvedAntigravityRuntime, "version">): AcpClientInfo {
+	return ANTIGRAVITY_ACP_CLIENT_INFO;
 }
 
 type PendingRpc = {
