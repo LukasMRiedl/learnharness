@@ -254,7 +254,6 @@ body:has(.lh-reading-layout) aside[aria-hidden="true"] > .lh-sidebar-panel {
 	flex-shrink: 1;
 }
 .lh-session-header > header:first-child:has(.lh-closed-toggle) {
-	flex-direction: column;
 	align-items: flex-start;
 	gap: 0.5rem;
 	padding-top: 0.75rem;
@@ -297,6 +296,9 @@ body:has(.lh-reading-layout) aside[aria-hidden="true"] > .lh-sidebar-panel {
 	.lh-session-header > header:first-child {
 		flex: none;
 		width: calc(100% - 100dvw + var(--lh-sheet-margin));
+	}
+	.lh-session-header > header:first-child:has(.lh-closed-toggle) {
+		flex-direction: column;
 	}
 	body:has(aside.sidebar-motion[aria-hidden="false"]) .lh-session-header button[data-plugin-chrome-title] {
 		display: none;
