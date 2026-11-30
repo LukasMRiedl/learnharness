@@ -1191,13 +1191,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 		<HostRouteLifetimeProvider pathname={pathname}>
 		<HostContentRootContext.Provider value={contentRoot}>
 			<InteractionLayersProvider><SettingsDialogProvider>
+				<SessionsSidebar pinnedHome={pinnedHome} />
+				<FilePathDropZone className="relative isolate min-w-0 flex-1" onContentRoot={setContentRoot}>{children}</FilePathDropZone>
+				{/* Electron applies the Home link's no-drag region after the overlapping header drag regions. */}
 				{pinnedHome && (
 					<div className="lh-lights-gutter pointer-events-none fixed left-0 top-3 z-[21] pl-4">
 						<HomeLink />
 					</div>
 				)}
-				<SessionsSidebar pinnedHome={pinnedHome} />
-				<FilePathDropZone className="relative isolate min-w-0 flex-1" onContentRoot={setContentRoot}>{children}</FilePathDropZone>
 				{/* The single document-level keydown listener (keyboard wave A) —
 				    after the content in the tree, but it's window-level so order only
 				    matters for the events it dispatches, never for DOM priority. */}
