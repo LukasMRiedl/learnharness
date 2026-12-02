@@ -3097,7 +3097,7 @@ export function DockOverlay({
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ insetInline: sbInset }}>
 			<div className="bg-gradient-to-t from-background via-background/85 to-transparent" style={{ height: GRADIENT_H }} />
-			<div ref={blockRef} className="relative bg-background pb-5">
+			<div ref={blockRef} className="lh-session-dock relative bg-background pb-5">
 				<div className={DOCK}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
