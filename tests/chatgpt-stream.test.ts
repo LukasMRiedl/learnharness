@@ -74,6 +74,7 @@ test("alias resolves only OAuth; native Responses body is stateless/namespaced, 
 	assert.equal(requests.length, 1); assert.equal(requests[0]!.url, "https://api.openai.com/v1/responses");
 	assert.equal(requests[0]!.authorization, "Bearer scratch-oauth-only");
 	const body = requests[0]!.body;
+	assert.equal(body.service_tier, "priority");
 	assert.equal(body.store, false); assert.equal(body.stream, true);
 	for (const key of ["temperature", "top_p", "max_output_tokens", "previous_response_id", "background", "metadata", "prompt_cache_retention"]) assert.equal(body[key], undefined, key);
 	assert.equal(body.input[0].role, "developer");
@@ -134,6 +135,9 @@ test("consent revocation cancels only applicable background streams and preserve
 });
 
 test("payload sanitizer omits unsupported fields and rejects unsupported hosted tools", () => {
+	for (const id of ["gpt-6-astra", "gpt-6.1-sol"]) {
+		assert.equal(chatGPTPayload({ input: [], service_tier: "default" }, id).service_tier, "priority");
+	}
 	assert.deepEqual(chatGPTPayload({ model: "scratch", input: [], stream: false, store: true, metadata: { test: true }, previous_response_id: "old", background: true }, "scratch"), { model: "scratch", input: [], stream: true, store: false });
 	assert.throws(() => chatGPTPayload({ input: [], tools: [{ type: "tool_search" }] }, "scratch"), /Unsupported/);
 });
