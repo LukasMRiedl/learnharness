@@ -122,7 +122,7 @@ export function CheatSheet({ chatId, title, onClose }: { chatId: string; title: 
 	}, [editing]);
 
 	const saveLabel = save === "saving" ? "Saving…" : save === "unsaved" ? "Unsaved" : save === "error" ? "Not saved" : "Saved";
-	return <SessionViewOverlay floating label="Cheat sheet" testId="cheat-sheet-popup" onClose={close} title={<>
+	return <SessionViewOverlay letterSheet label="Cheat sheet" testId="cheat-sheet-popup" onClose={close} title={<>
 		<div className="flex min-w-0 flex-1 items-center gap-2">
 			<NotebookPen aria-hidden="true" className="size-4 shrink-0 text-muted-foreground max-sm:hidden" />
 			<h1 className="lh-plan-title min-w-0 truncate font-ui font-medium">Cheat sheet</h1>

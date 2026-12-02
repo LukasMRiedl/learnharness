@@ -196,8 +196,19 @@ body {
 /* US Letter portrait. Both rails use the space outside the centered sheet. */
 [data-session-surface] {
 	position: relative;
-	--lh-sheet-width: min(100dvw, calc(100dvh * 8.5 / 11));
+	--lh-letter-ratio: 8.5 / 11;
+	--lh-sheet-width: min(100dvw, calc(100dvh * (var(--lh-letter-ratio))));
 	--lh-sheet-margin: calc((100dvw - var(--lh-sheet-width)) / 2);
+}
+.lh-cheat-sheet-float {
+	--lh-cheat-sheet-top: max(0.5rem, calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px)));
+	top: var(--lh-cheat-sheet-top);
+	right: 0.5rem;
+	width: min(calc(100dvw - 3rem), calc((100dvh - var(--lh-cheat-sheet-top) - 0.5rem) * (var(--lh-letter-ratio))));
+	aspect-ratio: var(--lh-letter-ratio);
+}
+.lh-electron[data-lh-platform="darwin"] .lh-cheat-sheet-float {
+	--lh-cheat-sheet-top: max(0.5rem, calc(var(--lh-traffic-lights-height) / var(--lh-zoom)));
 }
 .lh-reading-sheet {
 	position: absolute;
