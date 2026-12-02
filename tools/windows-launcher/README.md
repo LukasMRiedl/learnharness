@@ -13,7 +13,7 @@ installation-directory/
 ├── LearnHarness-Wechselstarter.cs
 ├── LearnHarness-Wechselstarter.exe   # compiled separately from source
 ├── LearnHarness starten.cmd
-├── app-0.7.4-pr761/                  # built fork app with node_modules and .next
+├── app-0.7.5-pr761-letter/                  # built fork app with node_modules and .next
 ├── node/                            # includes node.exe
 ├── desktop/                         # includes electron.exe
 └── state/                           # local state, profiles, and logs

@@ -7,7 +7,7 @@ param(
 
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $ErrorActionPreference = 'Stop'
-$appDirectory = Join-Path $PSScriptRoot 'app-0.7.4-pr761'
+$appDirectory = Join-Path $PSScriptRoot 'app-0.7.5-pr761-letter'
 $nodeExecutable = Join-Path $PSScriptRoot 'node\node.exe'
 $electronExecutable = Join-Path $PSScriptRoot 'desktop\electron.exe'
 $supervisorScript = Join-Path $PSScriptRoot 'desktop-runner.cjs'
