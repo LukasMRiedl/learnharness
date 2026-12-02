@@ -883,6 +883,17 @@ body:has(.lh-reading-layout) aside[aria-hidden="true"] > .lh-sidebar-panel {
 .lh-source-passage {
 	scroll-margin-top: 1rem;
 }
+.lh-transcript-end-action[data-inline] {
+	position: relative;
+	height: 0;
+	/* Cancel the MessageContent flex gap before the zero-height action row. */
+	margin-top: calc(-2 * var(--spacing));
+}
+.lh-transcript-end-action[data-inline] > button {
+	position: absolute;
+	right: var(--lh-end-action-right);
+	bottom: var(--lh-end-action-bottom);
+}
 .lh-source-highlight {
 	background-color: var(--accent);
 	outline: 1px solid var(--border);
