@@ -117,21 +117,22 @@ try {
             if ($desktop -and $Mode -eq 'Original') {
                 throw 'Der Fork läuft noch. Schließe zuerst sein LearnHarness-Fenster.'
             }
-            if ($Mode -eq 'Original') {
-                try {
-                    $ownsMutex = $mutex.WaitOne(15000)
-                } catch [System.Threading.AbandonedMutexException] {
-                    $ownsMutex = $true
-                }
+        }
+        # The window can disappear before the backend drains and the old launcher releases its mutex.
+        try {
+            $ownsMutex = $mutex.WaitOne(30000)
+        } catch [System.Threading.AbandonedMutexException] {
+            $ownsMutex = $true
+        }
+        if (-not $ownsMutex) {
+            $desktop = Get-ForkWindow
+            if ($desktop -and $Mode -eq 'Fork') {
+                Show-ForkWindow $desktop.MainWindowHandle
+                return
             }
-            if (-not $ownsMutex) {
-                throw 'Der Fork startet gerade oder wird noch beendet. Versuche es in einem Moment erneut.'
-            }
-        } else {
-            throw 'Ein LearnHarness-Start ist bereits aktiv. Beende den bisherigen Browser-Fork bei Bedarf in seinem Startfenster mit Strg+C.'
+            throw 'Der vorherige Start oder das Beenden des Forks dauert noch an.'
         }
     }
-
     $listeners = @(Get-Listener)
     if ($listeners.Count) {
         $owners = ($listeners.ProcessId | Sort-Object -Unique) -join ', '

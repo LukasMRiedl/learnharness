@@ -115,7 +115,7 @@ async function ownsListener(backend, url) {
 
 function httpReady(url) {
     return new Promise((resolve) => {
-        const request = get(url, { timeout: 1500, agent: false }, (response) => {
+        const request = get(new URL("/plugin-loader.js", url), { timeout: 5000, agent: false }, (response) => {
             response.resume();
             resolve(response.statusCode >= 200 && response.statusCode < 400);
         });
