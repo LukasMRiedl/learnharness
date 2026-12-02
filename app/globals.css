@@ -883,16 +883,26 @@ body:has(.lh-reading-layout) aside[aria-hidden="true"] > .lh-sidebar-panel {
 .lh-source-passage {
 	scroll-margin-top: 1rem;
 }
-.lh-transcript-end-action[data-inline] {
+[data-transcript-line-action="start"]:not([data-inline]) {
+	margin-bottom: var(--spacing);
+}
+[data-transcript-line-action][data-inline] {
 	position: relative;
 	height: 0;
+}
+[data-transcript-line-action="end"][data-inline] {
 	/* Cancel the MessageContent flex gap before the zero-height action row. */
 	margin-top: calc(-2 * var(--spacing));
 }
-.lh-transcript-end-action[data-inline] > button {
+[data-transcript-line-action][data-inline] > button {
 	position: absolute;
-	right: var(--lh-end-action-right);
-	bottom: var(--lh-end-action-bottom);
+	right: var(--lh-line-action-right);
+}
+[data-transcript-line-action="start"][data-inline] > button {
+	top: var(--lh-line-action-offset);
+}
+[data-transcript-line-action="end"][data-inline] > button {
+	bottom: var(--lh-line-action-offset);
 }
 .lh-source-highlight {
 	background-color: var(--accent);

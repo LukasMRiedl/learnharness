@@ -73,7 +73,7 @@ import {
 import { PlanBlock, PlanPopup, latestTree, type PopupMessage } from "@/components/plan-block";
 import { PlanMarginalia } from "@/components/plan-window";
 import { CheatSheet } from "@/components/cheat-sheet";
-import { TranscriptEndAction } from "@/components/transcript-end-action";
+import { TranscriptLineAction } from "@/components/transcript-line-action";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, NotebookPen, PlusIcon, WaypointsIcon } from "lucide-react";
@@ -1168,7 +1168,7 @@ export function Chat({
 	const renderSideEntry = (sourceMessageId?: string) => {
 		if (!sourceMessageId) return null;
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <TranscriptEndAction>
+		return <TranscriptLineAction edge="end">
 			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
 				data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
 				title={hasHistory ? "Open side conversation" : "Ask a side question"}
@@ -1176,7 +1176,7 @@ export function Chat({
 				onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}>
 				<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
 			</Button>
-		</TranscriptEndAction>;
+		</TranscriptLineAction>;
 	};
 	const sideThreadOpenRef = useRef(false);
 	sideThreadOpenRef.current = sideThread.state !== null;
@@ -2088,13 +2088,13 @@ export function Chat({
 														return (
 															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
 																{m.role === "assistant" && part.state !== "streaming" && (part.text ?? "").trim() && (
-																	<div data-session-find-exclude="" className="mb-1 flex justify-end">
-																		<button type="button" data-testid="add-to-cheatsheet" aria-label="Add this answer to the cheat sheet" title="Add to cheat sheet"
+																	<TranscriptLineAction edge="start">
+																		<Button type="button" variant="ghost" size="icon-xs" data-testid="add-to-cheatsheet" aria-label="Add this answer to the cheat sheet" title="Add to cheat sheet"
 																			onClick={() => void addToCheatSheet(part.text ?? "")}
-																			className="flex size-7 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
-																			<PlusIcon aria-hidden="true" className="size-4" />
-																		</button>
-																	</div>
+																			className="text-muted-foreground/40 hover:text-muted-foreground">
+																			<PlusIcon aria-hidden="true" className="size-3.5" />
+																		</Button>
+																	</TranscriptLineAction>
 																)}
 																<MessageResponse>{part.text}</MessageResponse>
 															</div>
