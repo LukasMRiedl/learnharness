@@ -14,6 +14,34 @@ export interface SideThreadPlacement {
 	maxHeight: number;
 }
 
+export function sideThreadViewport(): SideThreadViewport {
+	const viewport: SideThreadViewport = { width: window.innerWidth, height: window.innerHeight };
+	const root = document.documentElement;
+	if (root.classList.contains("lh-electron") && root.dataset.lhPlatform === "darwin") {
+		const css = getComputedStyle(root);
+		const zoom = Number.parseFloat(css.getPropertyValue("--lh-zoom")) || 1;
+		const width = Number.parseFloat(css.getPropertyValue("--lh-traffic-lights-width")) / zoom;
+		const height = Number.parseFloat(css.getPropertyValue("--lh-traffic-lights-height")) / zoom;
+		if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) viewport.trafficLights = { width, height };
+	}
+	return viewport;
+}
+
+/** Reposition floating panels when the viewport or the session controls change size. */
+export function observeSideThreadPlacement(element: HTMLElement | null, onPlace: (viewport: SideThreadViewport, headerBottom: number) => void): () => void {
+	const header = element?.closest("[data-session-surface]")?.querySelector(".lh-session-header");
+	const controls = header?.lastElementChild;
+	const place = () => onPlace(sideThreadViewport(), controls?.getBoundingClientRect().bottom ?? 0);
+	place();
+	const observer = new ResizeObserver(place);
+	if (header) observer.observe(header);
+	if (controls) observer.observe(controls);
+	const chromeObserver = new MutationObserver(place);
+	chromeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-lh-platform"] });
+	window.addEventListener("resize", place);
+	return () => { observer.disconnect(); chromeObserver.disconnect(); window.removeEventListener("resize", place); };
+}
+
 /** A full-width panel cannot sit beside the native controls, so leave
  * enough vertical room to fit below them, even after a window shrink. */
 function fitHeight(height: number, width: number, viewport: SideThreadViewport): number {

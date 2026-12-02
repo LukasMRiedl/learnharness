@@ -2375,6 +2375,7 @@ export function Chat({
 						onCurrentStep={goToCurrentSideStep}
 					/>
 				)}
+				{showCheatSheet && <CheatSheet chatId={chatId} title={titleText || "Session"} onClose={closeCheatSheet} />}
 
 				{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
 				    INSIDE the session area — absolute inset-0 siblings of the scroller,
@@ -2391,7 +2392,6 @@ export function Chat({
 					/>
 				)}
 				{planOpen && !showCheatSheet && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
-				{showCheatSheet && <CheatSheet chatId={chatId} title={titleText || "Session"} onClose={closeCheatSheet} />}
 				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
 				{cheatNotice && <div role="status" data-testid="cheat-sheet-notice" className={`pointer-events-auto fixed bottom-24 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border bg-card px-4 py-1.5 font-ui text-xs shadow-md ${cheatNotice.error ? "text-destructive" : "text-foreground"}`}>
 					{cheatNotice.text}
@@ -2416,7 +2416,7 @@ export function Chat({
 				<PauseQuestionDialog open={pauseConfirmOpen} onClose={() => setPauseConfirmOpen(false)}
 					onConfirm={(remember) => { if (remember) void rememberPauseConfirmed(); setPauseConfirmOpen(false); pauseAndSend(); }} />
 				</div>
-				{Boolean(planTree?.nodes.length) && <SessionSidePlan messages={messages} hidden={planOpen || showCheatSheet} onOpen={openPlan} />}
+				{Boolean(planTree?.nodes.length) && <SessionSidePlan messages={messages} hidden={planOpen && !showCheatSheet} onOpen={openPlan} />}
 				</div>
 			</div>
 		</div>

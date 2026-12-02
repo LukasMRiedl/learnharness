@@ -9,7 +9,7 @@ import { MessageResponse } from "./ai-elements/message";
 import { BrailleSpinner } from "./braille-spinner";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
-import { fitResizableSideThreadFrame, placeSideThread, resizeSideThread, type SideThreadFrame, type SideThreadResizeEdge, type SideThreadPlacement, type SideThreadViewport } from "./side-thread-float";
+import { fitResizableSideThreadFrame, observeSideThreadPlacement, placeSideThread, resizeSideThread, sideThreadViewport, type SideThreadFrame, type SideThreadResizeEdge, type SideThreadPlacement } from "./side-thread-float";
 import type { SelectionAction } from "./selection-toolbar";
 import type { SideThreadOpenArgs, SideThreadState } from "./use-side-thread";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -179,19 +179,6 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	);
 }
 
-function sideThreadViewport(): SideThreadViewport {
-	const viewport: SideThreadViewport = { width: window.innerWidth, height: window.innerHeight };
-	const root = document.documentElement;
-	if (root.classList.contains("lh-electron") && root.dataset.lhPlatform === "darwin") {
-		const css = getComputedStyle(root);
-		const zoom = Number.parseFloat(css.getPropertyValue("--lh-zoom")) || 1;
-		const width = Number.parseFloat(css.getPropertyValue("--lh-traffic-lights-width")) / zoom;
-		const height = Number.parseFloat(css.getPropertyValue("--lh-traffic-lights-height")) / zoom;
-		if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) viewport.trafficLights = { width, height };
-	}
-	return viewport;
-}
-
 const RESIZE_HANDLES: { edge: SideThreadResizeEdge; className: string }[] = [
 	{ edge: "n", className: "inset-x-3 top-0 h-2 cursor-ns-resize" },
 	{ edge: "s", className: "inset-x-3 bottom-0 h-2 cursor-ns-resize" },
@@ -213,28 +200,17 @@ export function SideThreadPopover({ state, chatId, ...handlers }: { state: SideT
 	const [frame, setFrame] = useState<SideThreadFrame | null>(null);
 	const frameRef = useRef(frame); frameRef.current = frame;
 	useLayoutEffect(() => {
-		const header = boxRef.current?.closest("[data-session-surface]")?.querySelector(".lh-session-header");
-		const controls = header?.lastElementChild;
 		frameRef.current = null;
 		setFrame(null);
-		const place = () => {
-			const viewport = sideThreadViewport();
+		return observeSideThreadPlacement(boxRef.current, (viewport, headerBottom) => {
 			const frame = frameRef.current;
 			if (frame) {
 				const next = fitResizableSideThreadFrame(frame, viewport);
 				if (next.x !== frame.x || next.y !== frame.y || next.width !== frame.width || next.height !== frame.height) setFrame(next);
 			} else {
-				setPlacement(placeSideThread(viewport, controls?.getBoundingClientRect().bottom ?? 0));
+				setPlacement(placeSideThread(viewport, headerBottom));
 			}
-		};
-		place();
-		const observer = new ResizeObserver(place);
-		if (header) observer.observe(header);
-		if (controls) observer.observe(controls);
-		const chromeObserver = new MutationObserver(place);
-		chromeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-lh-platform"] });
-		window.addEventListener("resize", place);
-		return () => { observer.disconnect(); chromeObserver.disconnect(); window.removeEventListener("resize", place); };
+		});
 	}, [state.threadId, state.anchor]);
 	const placed = placement !== null;
 	useEffect(() => {

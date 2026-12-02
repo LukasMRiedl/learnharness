@@ -122,7 +122,7 @@ export function CheatSheet({ chatId, title, onClose }: { chatId: string; title: 
 	}, [editing]);
 
 	const saveLabel = save === "saving" ? "Saving…" : save === "unsaved" ? "Unsaved" : save === "error" ? "Not saved" : "Saved";
-	return <SessionViewOverlay label="Cheat sheet" testId="cheat-sheet-popup" onClose={close} title={<>
+	return <SessionViewOverlay floating label="Cheat sheet" testId="cheat-sheet-popup" onClose={close} title={<>
 		<div className="flex min-w-0 flex-1 items-center gap-2">
 			<NotebookPen aria-hidden="true" className="size-4 shrink-0 text-muted-foreground max-sm:hidden" />
 			<h1 className="lh-plan-title min-w-0 truncate font-ui font-medium">Cheat sheet</h1>
@@ -143,8 +143,8 @@ export function CheatSheet({ chatId, title, onClose }: { chatId: string; title: 
 		</div>
 	</>}>
 		{(error || notice) && <p role={error ? "alert" : "status"} className={`lh-transcript-column mx-auto w-full px-6 pt-3 text-xs ${error ? "text-destructive" : "text-muted-foreground"}`}>{error || notice}</p>}
-		<div ref={scrollRef} data-cheat-sheet-scroll="" className="min-h-0 flex-1 overflow-y-auto rounded-xl border">
-			<div className="lh-transcript-column mx-auto w-full px-6 py-6">
+		<div ref={scrollRef} data-cheat-sheet-scroll="" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+			<div className="px-1 py-2">
 				{markdown === null ? (!error && <p className="text-sm text-muted-foreground">Opening…</p>)
 					: editing ? <MarkdownSource value={markdown} onChange={edit} />
 					: markdown.trim() ? <div data-testid="cheat-sheet-view"><MessageResponse>{markdown}</MessageResponse></div>
