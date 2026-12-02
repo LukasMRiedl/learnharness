@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
+import { FocusIcon, MaximizeIcon, MinimizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fitGraphView, fitZoomFor, zoomedGraphView, type Viewport } from "@/components/pan-zoom";
 import {
@@ -23,6 +23,7 @@ import { Hint } from "@/components/ui/hint";
 import { useAppearance } from "@/components/settings/appearance";
 import { onFontsLoaded } from "@/components/question-layout";
 import { SessionViewOverlay } from "@/components/session-view-overlay";
+import type { CloseOutcome, CloseReason } from "@/components/interaction-layers";
 
 /**
  * PLAN BLOCKS — the plan lives in the chat (wave 4): persisted
@@ -613,8 +614,8 @@ const POPUP_PAD = GLOW_REACH;
 // floor, zoom ceiling 4× for reading node titles closely.
 
 /**
- * The full plan, live: latest tree + statuses derived at click time. Esc,
- * backdrop click, or the X close it; drag pans, wheel zooms to the cursor,
+ * The full plan, live: latest tree + statuses derived at click time. Esc
+ * exits fullscreen first, then closes the plan. Drag pans, wheel zooms to the cursor,
  * the zoom floor is the fit (panning locks at it — nothing to move).
  *
  * SESSION-SCOPED since the chrome-melt wave (2026-09-19): it mounts
@@ -631,6 +632,39 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 		[tree, messages],
 	);
 	const statusOf = (id: string): PlanNodeStatus => (statuses ? derivedNodeStatus(statuses, id) : "upcoming");
+
+	const surfaceRef = useRef<HTMLDivElement>(null);
+	const [fullscreen, setFullscreen] = useState(false);
+	const [fullscreenError, setFullscreenError] = useState(false);
+	const fullscreenLabel = fullscreen ? "Exit fullscreen" : "Enter fullscreen";
+	useEffect(() => {
+		const surface = surfaceRef.current;
+		if (!surface) return;
+		const doc = surface.ownerDocument;
+		const onFullscreenChange = () => setFullscreen(doc.fullscreenElement === surface);
+		doc.addEventListener("fullscreenchange", onFullscreenChange);
+		return () => doc.removeEventListener("fullscreenchange", onFullscreenChange);
+	}, []);
+	const toggleFullscreen = async () => {
+		const surface = surfaceRef.current;
+		if (!surface) return;
+		const doc = surface.ownerDocument;
+		setFullscreenError(false);
+		try {
+			if (doc.fullscreenElement === surface) await doc.exitFullscreen();
+			else await surface.requestFullscreen();
+		} catch {
+			setFullscreenError(true);
+		}
+	};
+	const closePlan = (reason: CloseReason): CloseOutcome | void => {
+		const surface = surfaceRef.current;
+		if (reason === "escape" && surface && surface.ownerDocument.fullscreenElement === surface) {
+			void toggleFullscreen();
+			return "handled-without-close";
+		}
+		onClose();
+	};
 
 	// ── pan/zoom viewport (harvested semantics: fit floor = the default) ──
 	const viewportRef = useRef<HTMLDivElement>(null);
@@ -739,10 +773,11 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	const markerId = useId().replace(/[^a-zA-Z0-9-]/g, "");
 
 	return (
-		<SessionViewOverlay label="The full plan" testId="plan-popup" onClose={onClose} title={<>
+		<SessionViewOverlay label="The full plan" testId="plan-popup" onClose={closePlan} surfaceRef={surfaceRef} fullscreen={fullscreen} title={<>
 			<span className="lh-plan-title font-ui font-medium">Plan</span>
 			<span className="text-xs text-muted-foreground">live — statuses derive from your check outcomes</span>
 		</>}>
+			{fullscreenError && <p role="alert" className="mb-2 text-xs text-destructive">Could not change fullscreen mode.</p>}
 			<div
 				ref={viewportRef}
 				className={cn(
@@ -805,7 +840,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 									data-testid="plan-popup-fit"
 									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 								>
-									<MaximizeIcon className="size-3.5" />
+									<FocusIcon className="size-3.5" />
 								</button>
 </Hint>
 								<Hint label="Zoom in" side="bottom">
@@ -818,6 +853,17 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 									<PlusIcon className="size-3.5" />
 								</button>
 </Hint>
+								<Hint label={fullscreenLabel} binding={fullscreen ? "escape" : undefined}>
+									<button
+										type="button"
+										aria-label={fullscreenLabel}
+										onClick={() => void toggleFullscreen()}
+										data-testid="plan-popup-fullscreen"
+										className="pointer-events-auto ml-1 flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+									>
+										{fullscreen ? <MinimizeIcon className="size-3.5" /> : <MaximizeIcon className="size-3.5" />}
+									</button>
+								</Hint>
 							</div>
 						</div>
 					</>

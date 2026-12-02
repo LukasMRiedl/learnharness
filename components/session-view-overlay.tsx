@@ -1,22 +1,25 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import { XIcon } from "lucide-react";
 import { Hint } from "@/components/ui/hint";
-import { InteractionLayerOwner, useInteractionLayer, type CloseOutcome } from "@/components/interaction-layers";
+import { InteractionLayerOwner, useInteractionLayer, type CloseOutcome, type CloseReason } from "@/components/interaction-layers";
 
-export function SessionViewOverlay({ label, title, testId, onClose, children, letterSheet = false }: {
+export function SessionViewOverlay({ label, title, testId, onClose, children, surfaceRef, fullscreen = false, letterSheet = false }: {
 	label: string;
 	title: ReactNode;
 	testId: string;
-	onClose: () => CloseOutcome | void;
+	onClose: (reason: CloseReason) => CloseOutcome | void;
 	children: ReactNode;
+	surfaceRef?: RefObject<HTMLDivElement | null>;
+	fullscreen?: boolean;
 	letterSheet?: boolean;
 }) {
-	const rootRef = useRef<HTMLDivElement>(null);
+	const ownRef = useRef<HTMLDivElement>(null);
+	const rootRef = surfaceRef ?? ownRef;
 	const layer = useInteractionLayer({
 		kind: "view", enabled: true, rootRef,
-		onClose: () => onClose() ?? "closed",
+		onClose: reason => onClose(reason) ?? "closed",
 	});
 
 	return <InteractionLayerOwner.Provider value={layer.id}>
@@ -29,12 +32,14 @@ export function SessionViewOverlay({ label, title, testId, onClose, children, le
 			style={{ zIndex: 100 + layer.order }}
 			role="region"
 			aria-label={label}
-			onClick={event => { if (!letterSheet && event.target === event.currentTarget) onClose(); }}
+			onClick={event => {
+				if (!letterSheet && !fullscreen && event.target === event.currentTarget) onClose("backdrop");
+			}}
 		>
 			<div className="mb-2 flex items-center gap-2">
 				{title}
-				<Hint label="Close" binding="escape" side="left">
-					<button type="button" onClick={onClose} aria-label="Close" data-testid={`${testId}-close`}
+				<Hint label="Close" binding={fullscreen ? undefined : "escape"} side="left">
+					<button type="button" onClick={() => onClose("action")} aria-label="Close" data-testid={`${testId}-close`}
 						className="ml-auto shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
 						<XIcon className="size-4" />
 					</button>
