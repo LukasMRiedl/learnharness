@@ -190,10 +190,8 @@ export const ReasoningTrigger = memo(
   }
 );
 
-export type ReasoningContentProps = ComponentProps<
-  typeof CollapsibleContent
-> & {
-  children: readonly string[];
+export type ReasoningContentProps = Omit<ComponentProps<typeof CollapsibleContent>, "children"> & {
+  children: string | readonly string[];
 };
 
 // Shares message.tsx's Streamdown config (math delimiters, dark mermaid,
@@ -209,7 +207,7 @@ export const ReasoningContent = memo(
       )}
       {...props}
     >
-      {children.map((text, index) => (
+      {(typeof children === "string" ? [children] : children).map((text, index) => (
         <Streamdown key={index} components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend}>
           {transformMathDelimiters(text)}
         </Streamdown>
