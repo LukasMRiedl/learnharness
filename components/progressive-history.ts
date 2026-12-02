@@ -1,83 +1,123 @@
 "use client";
 
-import { startTransition, useCallback, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import type { StickToBottomContext } from "use-stick-to-bottom";
 
 /**
- * Recent-first session opening (owner, 2026-11-17). Rendering a long
- * history at once took 2–3 s (markdown, math and layout for every message),
- * so a session opens with only its latest messages and the older ones are
- * added in small batches while the page is idle.
+ * Open with the latest messages. Older messages are added in batches on
+ * demand as the learner reads or searches. A link to a specific message
+ * opens the needed range immediately.
  *
- * Why a background fill and not load-on-scroll (owner's choice): Find
- * (Ctrl+F) must search the whole conversation, and filling ahead of time
- * means that work is already done by the time the learner opens Find,
- * instead of a full render at that moment. Every message ends up in the
- * page; nothing is ever unloaded.
- *
- * Budgets count PARTS, not messages: a teacher's consecutive steps are one
- * grouped view message that can hold 1 or 80+ parts (text, quizzes,
- * visuals), so a message count says little about the rendering work.
+ * Budgets count parts: a teacher view message can hold many text blocks,
+ * quizzes and visuals, so its render work varies with the number of parts.
  */
 export const INITIAL_RECENT_PARTS = 40;
-/** Roughly 40–50 ms of rendering per batch: below what a keystroke notices. */
 export const FILL_BATCH_PARTS = 10;
 
 type Weighted = { parts: readonly unknown[] };
 const weight = (message: Weighted | undefined) => Math.max(1, message?.parts.length ?? 1);
 
-/** Walk back from `end` (exclusive) until `budget` parts are covered; at
- *  least one message is always taken. */
+/** Walk back until the budget is covered, keeping each message whole. */
 function walkBack(messages: readonly Weighted[], end: number, budget: number): number {
 	let from = end;
 	let covered = 0;
-	while (from > 0 && (covered < budget || from === end)) covered += weight(messages[--from]);
+	while (from > 0 && covered < budget) covered += weight(messages[--from]);
 	return from;
 }
 
-/** The first rendered index. Server and client agree on it (no hash read
- *  here: that would differ between the server render and hydration). */
+/** The initial window agrees across the server render and hydration. */
 export function initialRenderFrom(messages: readonly Weighted[]): number {
 	return walkBack(messages, messages.length, INITIAL_RECENT_PARTS);
 }
 
-/** The next, earlier first index after one fill batch. */
 export function nextRenderFrom(messages: readonly Weighted[], from: number): number {
 	return walkBack(messages, Math.min(from, messages.length), FILL_BATCH_PARTS);
 }
 
-type IdleWindow = typeof globalThis & {
-	requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number;
-	cancelIdleCallback?: (handle: number) => void;
-};
-
-/**
- * `renderFrom` is the index of the first message to render. It counts from
- * the START of the history, so messages appended during the session are
- * always rendered. `completeNow` renders everything immediately (Find, a
- * link to a specific message).
- */
-export function useProgressiveHistory(messages: readonly Weighted[]): { renderFrom: number; completeNow: () => void } {
+export function useProgressiveHistory(messages: readonly Weighted[]) {
 	const [from, setFrom] = useState(() => initialRenderFrom(messages));
-	const renderFrom = Math.min(from, messages.length);
-	// Read through a ref: while a turn streams, the list is a new array on
-	// every token. Depending on it would cancel the pending idle step each
-	// time and stall the fill until the turn ends.
+	const renderFrom = from < messages.length ? from : initialRenderFrom(messages);
 	const messagesRef = useRef(messages);
-	useEffect(() => { messagesRef.current = messages; });
-	const count = messages.length;
+	messagesRef.current = messages;
+	const loadOlder = useCallback(() => {
+		setFrom((current) => {
+			const list = messagesRef.current;
+			return nextRenderFrom(list, current < list.length ? current : initialRenderFrom(list));
+		});
+	}, []);
+	const revealMessage = useCallback((index: number) => {
+		if (index >= 0) setFrom((current) => Math.min(current, index));
+	}, []);
+	return { renderFrom, loadOlder, revealMessage };
+}
+
+const LOAD_OLDER_DISTANCE = 160;
+
+/** Keep an existing row at the same viewport position when older rows
+ * are prepended. At the live end, retain the normal bottom-follow behavior. */
+export function useHistoryViewport({
+	scrollElement, scrollContext, loadButton, renderFrom, prepend,
+}: {
+	scrollElement: HTMLElement | null;
+	scrollContext: RefObject<StickToBottomContext | null>;
+	loadButton: RefObject<HTMLButtonElement | null>;
+	renderFrom: number;
+	prepend: () => void;
+}) {
+	const fromRef = useRef(renderFrom);
+	const pending = useRef<{ from: number; anchor: Element | null; top: number } | null>(null);
+	// The source navigator already requested the target's history range.
+	const sourceScroll = useRef<number | null>(null);
+	const ignoreScrollEventAt = useCallback((top: number) => { sourceScroll.current = top; }, []);
+	useLayoutEffect(() => {
+		fromRef.current = renderFrom;
+		const saved = pending.current;
+		if (!saved || saved.from === renderFrom) return;
+		pending.current = null;
+		const scroller = scrollContext.current?.scrollRef.current;
+		if (!saved.anchor || !scroller?.contains(saved.anchor)) return;
+		const shift = saved.anchor.getBoundingClientRect().top - saved.top;
+		if (Math.abs(shift) > 0.5) scroller.scrollTop += shift;
+	}, [renderFrom, scrollContext]);
+
+	const requestOlder = useCallback((readerInitiated: boolean) => {
+		const from = fromRef.current;
+		if (from === 0 || pending.current?.from === from) return;
+		const context = scrollContext.current;
+		const keepPosition = context && (readerInitiated || !context.isAtBottom);
+		const anchor = keepPosition ? loadButton.current?.nextElementSibling ?? null : null;
+		if (readerInitiated) context?.stopScroll();
+		pending.current = { from, anchor, top: anchor?.getBoundingClientRect().top ?? 0 };
+		if (readerInitiated) prepend();
+		else startTransition(prepend);
+	}, [loadButton, scrollContext, prepend]);
+	const loadOlder = useCallback(() => requestOlder(false), [requestOlder]);
+	const loadOlderFromScroll = useCallback(() => requestOlder(true), [requestOlder]);
 
 	useEffect(() => {
-		if (renderFrom === 0) return;
-		const w = globalThis as IdleWindow;
-		const step = () => startTransition(() => setFrom((current) => nextRenderFrom(messagesRef.current, current)));
-		if (w.requestIdleCallback) {
-			const handle = w.requestIdleCallback(step, { timeout: 500 });
-			return () => w.cancelIdleCallback?.(handle);
-		}
-		const timer = setTimeout(step, 16);
-		return () => clearTimeout(timer);
-	}, [renderFrom, count]);
-
-	const completeNow = useCallback(() => setFrom(0), []);
-	return { renderFrom, completeNow };
+		if (!scrollElement || renderFrom === 0) return;
+		let previous = scrollElement.scrollTop;
+		const onScroll = () => {
+			const top = scrollElement.scrollTop;
+			const fromSourceLink = sourceScroll.current !== null && Math.abs(top - sourceScroll.current) <= 1;
+			sourceScroll.current = null;
+			const approachingStart = !fromSourceLink && top < previous && top <= LOAD_OLDER_DISTANCE;
+			previous = top;
+			if (approachingStart) loadOlderFromScroll();
+		};
+		const onWheel = (event: WheelEvent) => {
+			// Short windows have nothing to scroll, so an upward gesture
+			// over the transcript cannot generate a scroll event.
+			if (event.deltaY < 0 && !event.ctrlKey && scrollElement.scrollHeight <= scrollElement.clientHeight + 1) {
+				loadOlderFromScroll();
+			}
+		};
+		scrollElement.addEventListener("scroll", onScroll, { passive: true });
+		scrollElement.addEventListener("wheel", onWheel, { passive: true });
+		return () => {
+			scrollElement.removeEventListener("scroll", onScroll);
+			scrollElement.removeEventListener("wheel", onWheel);
+		};
+	}, [loadOlderFromScroll, renderFrom, scrollElement]);
+	return { loadOlder, loadOlderFromScroll, ignoreScrollEventAt };
 }
