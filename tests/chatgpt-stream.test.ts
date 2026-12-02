@@ -15,6 +15,8 @@ const originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
 const realFetch = globalThis.fetch;
 const desktopMarker = process.env.LH_DESKTOP_SERVER, desktopSecret = process.env.LH_DESKTOP_API_SECRET;
 const originalKey = process.env.OPENAI_API_KEY;
+const originalCodexHome = process.env.CODEX_HOME;
+let catalogDir: string;
 let leaseError: string | null = null;
 let requests: { authorization: string | null; body: Record<string, any>; url: string }[] = [];
 let responseEvents: unknown[] = [];
@@ -22,6 +24,11 @@ const ipc = (value: unknown) => (process.emit as (name: string, value: unknown) 
 const model = piModels().getModel("openai", "gpt-5") as Model<"openai-responses">;
 const status = { available: true, pending: false, allowBackgroundUse: false, activeId: "scratch-account", accounts: [{ id: "scratch-account", email: "dummy@example.invalid", registration: "oaiapp_scratch", connected: true, planEnabled: true, background: false }], error: null };
 before(async () => {
+	catalogDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-codex-catalog-"));
+	process.env.CODEX_HOME = catalogDir;
+	fs.writeFileSync(path.join(catalogDir, "models_cache.json"), JSON.stringify({ models: [
+		{ slug: model.id, context_window: 500000, max_context_window: 872000, effective_context_window_percent: 95 },
+	] }));
 	process.env.LH_DESKTOP_SERVER = "1"; process.env.LH_DESKTOP_API_SECRET = "d".repeat(64);
 	assert(model);
 	process.env.OPENAI_API_KEY = "sk-scratch-must-never-be-used";
@@ -42,6 +49,8 @@ before(async () => {
 	};
 });
 after(() => {
+	if (originalCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = originalCodexHome;
+	fs.rmSync(catalogDir, { recursive: true, force: true });
 	if (desktopMarker === undefined) delete process.env.LH_DESKTOP_SERVER; else process.env.LH_DESKTOP_SERVER = desktopMarker;
 	if (desktopSecret === undefined) delete process.env.LH_DESKTOP_API_SECRET; else process.env.LH_DESKTOP_API_SECRET = desktopSecret;
 	globalThis.fetch = realFetch;
@@ -56,7 +65,7 @@ const context = () => normalizeContext({ systemPrompt: "Scratch teacher instruct
 test("catalog intersects supported capabilities, without inventing model limits", () => {
 	assert.equal(chatGPTModels().length, 1);
 	assert.equal(chatGPTModels()[0]!.provider, "chatgpt");
-	assert.equal(chatGPTModels()[0]!.contextWindow, model.contextWindow);
+	assert.equal(chatGPTModels()[0]!.contextWindow, 475000);
 	assert.deepEqual(chatGPTModels()[0]!.input, model.input);
 });
 
