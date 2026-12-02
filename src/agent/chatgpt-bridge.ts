@@ -127,7 +127,10 @@ export async function refreshChatGPTModels(supported: Model<"openai-responses">[
   state.catalogAccount = value.accountId;
   state.models = value.models.flatMap((entry) => {
    const known = supported.find((m) => m.id === entry.id && m.api === "openai-responses");
-   return known ? [{ ...known, contextWindow: windows.get(entry.id) ?? known.contextWindow, provider: "chatgpt", name: entry.name, headers: undefined, samplingParams: undefined, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] : [];
+   if (!known) return [];
+   const codexModel = entry.id === "gpt-6-astra" ? "gpt-6.1-sol" : entry.id;
+   const contextWindow = windows.get(codexModel) ?? windows.get(entry.id) ?? known.contextWindow;
+   return [{ ...known, contextWindow, provider: "chatgpt", name: entry.name, headers: undefined, samplingParams: undefined, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }];
   });
  } catch { if (sequence === state.catalogRequest) clearCatalog(state); }
 }
