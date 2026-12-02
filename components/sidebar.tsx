@@ -806,7 +806,17 @@ function SessionsSidebar({ pinnedHome }: { pinnedHome: boolean }) {
 								setKbdIndex(null);
 								router.push(`/chat/${c.id}`);
 							}}
-							onOpenCheatSheet={() => { setKbdIndex(null); router.push(`/chat/${c.id}/cheatsheet`); }}
+							onOpenCheatSheet={() => {
+								setKbdIndex(null);
+								const session = `/chat/${encodeURIComponent(c.id)}`;
+								if (pathname === session) {
+									const url = new URL(window.location.href);
+									url.searchParams.set("view", "cheatsheet");
+									window.history.replaceState(null, "", url);
+								} else {
+									router.push(`${session}?view=cheatsheet`);
+								}
+							}}
 							onContextMenu={(e) => openContext(e, c)}
 						/>
 					)}
