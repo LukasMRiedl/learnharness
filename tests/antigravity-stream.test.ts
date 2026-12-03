@@ -26,6 +26,8 @@ import { toPiAntigravityModel } from "../src/agent/antigravity/provider.ts";
 import { createAntigravityStream, isDeclaredLearnHarnessMcpPermission, shutdownAntigravityProcesses } from "../src/agent/antigravity/stream.ts";
 import { measuredContextTokens } from "../src/core/context-usage.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
+import { ANTIGRAVITY_MAX_PROMPT_BYTES, antigravityPromptBytes } from "../src/agent/antigravity/prompt-budget.ts";
+import { toAntigravityPromptBlocks } from "../src/agent/antigravity/transcript.ts";
 
 const FAKE_ACP = path.resolve(import.meta.dirname, "fixtures", "antigravity", "fake-acp.mjs");
 
@@ -70,6 +72,51 @@ async function collectEvents(stream: AssistantMessageEventStream): Promise<Assis
 	}
 	return events;
 }
+
+test("cold replay rejects oversized UTF-8 text before starting an ACP process", async () => {
+	let spawned = false;
+	const streamFn = createAntigravityStream({
+		isEnabled: () => true, isSignedIn: () => true,
+		resolveRuntime: () => fakeRuntime(), ensureProfile: () => "/unused-profile",
+		spawnProcess: (() => { spawned = true; throw new Error("must not spawn"); }) as never,
+	});
+	const events = await collectEvents(streamFn(testModel(), normalizeContext({
+		systemPrompt: "Instructions.",
+		messages: [{ role: "user", content: "ä".repeat(80_001), timestamp: 1 }],
+	})));
+	const last = events.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
+	assert.equal(last.type, "error");
+	assert.match(last.error.errorMessage ?? "", /too large to transfer safely/);
+	assert.equal(spawned, false);
+});
+
+test("warm MCP continuation accepts a large tool result without replaying the oversized transcript", async () => {
+	const root = makeTempRoot();
+	const authFile = path.join(root, "auth.json");
+	const env = { ...process.env, LH_AUTH_FILE: authFile, FAKE_ACP_RECORD_EVENTS: "1", FAKE_ACP_STREAM_MODE: "mcp-tool", FAKE_ACP_TOOL_NAME: "probe_check", FAKE_ACP_TOOL_ARGS_JSON: "{}" };
+	try {
+		const profileDir = ensureAntigravityProfile({ authFile, env });
+		const streamFn = createAntigravityStream({ isEnabled: () => true, isSignedIn: () => true,
+			resolveRuntime: () => ({ ...fakeRuntime(), executablePath: process.execPath, args: [FAKE_ACP, "acp"] }),
+			ensureProfile: () => profileDir, env });
+		const tools = [{ name: "probe_check", description: "Check", parameters: Type.Object({}) }];
+		const user = { role: "user" as const, content: "Test", timestamp: 1 };
+		const first = (await collectEvents(streamFn(testModel(), normalizeContext({ systemPrompt: "Teach.", messages: [user], tools }), { sessionId: "warm-large" }))).at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
+		assert.equal(first.reason, "toolUse");
+		const call = first.message.content.find(b => b.type === "toolCall")!;
+		assert.equal(call.type, "toolCall");
+		const result: ToolResultMessage = { role: "toolResult", toolCallId: call.id, toolName: "probe_check", content: [{ type: "text", text: "A".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES + 1) }], isError: false, timestamp: 2 };
+		const context = normalizeContext({ systemPrompt: "Teach.", messages: [user, first.message, result], tools });
+		assert.ok(antigravityPromptBytes(toAntigravityPromptBlocks(context.messages)) > ANTIGRAVITY_MAX_PROMPT_BYTES);
+		const last = (await collectEvents(streamFn(testModel(), context, { sessionId: "warm-large" }))).at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
+		assert.equal(last.type, "done");
+		assert.equal(last.reason, "stop");
+		assert.equal(fs.readFileSync(path.join(profileDir, "antigravity-acp", "prompt-history.jsonl"), "utf8").trim().split("\n").length, 1);
+	} finally {
+		await shutdownAntigravityProcesses();
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
 
 test("createAntigravityStream translates thinking/text chunks, usage, cliContextWindow, and _meta session config", async () => {
 	const root = makeTempRoot();

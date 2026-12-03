@@ -73,6 +73,7 @@ import {
 	isEmptyThinkingOnlyStop,
 } from "../empty-response-guard.ts";
 import { toAntigravityPromptBlocks } from "./transcript.ts";
+import { assertAntigravityPromptFits } from "./prompt-budget.ts";
 
 export { shutdownAntigravityProcesses, shutdownAntigravityProcessesSync, toAntigravityPromptBlocks };
 
@@ -544,16 +545,18 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		baseEnv: Record<string, string | undefined>;
 		spawnProcess?: typeof spawn;
 	}): Promise<void> {
+		const tools = getCurrentTools(input.context.messages);
+		const systemPrompt = getCurrentSystemPrompt(input.context.messages);
+		const promptBlocks = toAntigravityPromptBlocks(input.context.messages);
+		// Only cold replay uses USER_REQUEST. Parked MCP continuations never
+		// enter start(), and must not be rejected against this text limit.
+		assertAntigravityPromptFits(promptBlocks, systemPrompt);
 		registerActiveAntigravityProcess(this);
 		this.setSignal(input.options?.signal);
 		if (this.stopping) {
 			await this.cleanup(true);
 			return;
 		}
-
-		const tools = getCurrentTools(input.context.messages);
-		const systemPrompt = getCurrentSystemPrompt(input.context.messages);
-		const promptBlocks = toAntigravityPromptBlocks(input.context.messages);
 
 		const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-turn-"));
 		const cwd = path.join(runDir, "cwd");

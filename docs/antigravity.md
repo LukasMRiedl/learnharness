@@ -60,6 +60,16 @@ Every Antigravity child process runs in a disposable temporary directory (`cwd` 
 - **Process parking & replay**: When a turn calls a LearnHarness tool such as `ask_user_question` or a quiz/problem tool, the live ACP child parks for up to **10 minutes** idle (`ANTIGRAVITY_PARK_IDLE_TIMEOUT_MS`; Antigravity itself cancels held MCP calls after ~180s). On expiry, cancellation, restart, or configuration/history mismatch, LearnHarness cold-starts a fresh ACP session and replays history as labelled `[user]`, `[assistant]`, `[tool call ...]`, and `[tool result ...]` blocks preserving text and images.
 - **Disposable session hygiene & shutdown**: Before closing discovery or turn sessions, LearnHarness sends best-effort `session/close` (when advertised), closes `stdin` first (400 ms grace, or 50 ms on forced abort/cancel) escalating directly to `SIGKILL` without `SIGTERM`, and deletes `<profileDir>/antigravity-acp/{conversations/<id>.*,brain/<id>,annotations/<id>.pbtxt}` without following symlinks and without `node:sqlite`.
 
+## Context transfer on a cold replay
+
+A large model context window does not guarantee that the CLI accepts an equally large replay. In a captured `agy 1.5.20` request, the assembled `USER_REQUEST` was clipped around 192,000 UTF-8 bytes, dropping the newest part of the conversation even though the token-based compaction threshold had not been reached.
+
+LearnHarness therefore also checks serialized ACP text plus the actual appended instructions against a conservative **160,000-byte** transfer budget. This is separate from the model's token window. When needed, older history is summarized in bounded, chronological chunks, carrying the previous summary forward. The latest learner input and its question/tool context stay intact. The original stored messages remain available; only the context sent to the model is compacted.
+
+The final projection is checked again before saving a compaction marker. Every new ACP process also checks its request before starting. If the protected recent context or a new input cannot fit, LearnHarness reports a local error instead of sending a request that could silently lose its tail. A valid parked MCP continuation is not a cold replay and bypasses this replay guard. Images remain separate ACP blocks and are not counted as base64 text.
+
+The byte budget is based on the observed CLI behavior, not an advertised model limit. Regression tests use synthetic transcripts and fake ACP processes; they do not establish limits for every CLI version.
+
 ## Consumer plan disclosure
 
 Per [Google's Antigravity FAQ](https://antigravity.google/docs/faq), wrapping `agy` in third-party apps is not supported on consumer plans and can result in account suspension or termination.
