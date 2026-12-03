@@ -55,7 +55,9 @@ Saved input counts are Pi-normalized **fresh input**, disjoint from cache bucket
 
 ## Compaction and maintainer references
 
-Compaction summarizes older context for future requests; original messages remain stored. The next-request estimate is separate from the displayed last-call measurement: it anchors on reported usage, estimates later messages, and falls back to active-transcript/system-prompt heuristics. The trigger is the smaller of the configured threshold and catalog window minus reserve. Unknown catalog windows use the configured threshold alone; CLI display metadata does not change that trigger.
+Compaction summarizes older context for future requests; original messages remain stored. The next-request estimate is separate from the displayed last-call measurement: it anchors on reported usage, estimates later messages, and falls back to active-transcript/system-prompt heuristics.
+
+An empty threshold selects Auto. The trigger is 90% of the selected model's effective context window, rounded down and capped to leave 16,384 tokens of headroom. Auto uses the model's own catalog window or a matching CLI runtime report, so its window can differ from the displayed value. If the window is unknown, Auto uses 150,000 tokens. A manual threshold retains its existing cap based on the catalog window.
 
 [`src/core/compaction.ts`](../src/core/compaction.ts) ports cutoff selection and default sizing heuristics from **@earendil-works/pi-coding-agent 1.4.0**, without a coding-agent dependency. It walks backward to an approximate **20,000-token retained tail**, selecting a valid user/assistant boundary and preserving preceding calls when trailing results require them. Text/thinking/tool names/arguments use characters ÷ 4; images get a fixed 1,200-token allowance. Whole messages can overshoot; this is not an exact size guarantee, and encrypted signatures are not measured or stripped.
 

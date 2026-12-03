@@ -9,6 +9,7 @@ import { backgroundCaptureDir, backgroundCaptureStream, createBackgroundCapture 
 import { piModels, piEngineForSpec } from "../src/agent/models.ts";
 import { chatGPTAbortController, chatGPTModels, refreshChatGPTModels } from "../src/agent/chatgpt-bridge.ts";
 import { chatGPTHistory, chatGPTPayload } from "../src/agent/chatgpt-stream.ts";
+import { compactionThresholdForModel } from "../src/server/compaction.ts";
 
 const originalSend = Object.getOwnPropertyDescriptor(process, "send");
 const originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
@@ -79,9 +80,15 @@ test("catalog intersects supported capabilities, without inventing model limits"
 	assert.deepEqual(chatGPTModels()[0]!.input, model.input);
 });
 
-test("Astra uses Sol's effective Codex context window", () => {
-	assert.equal(chatGPTModels().find(m => m.id === astra.id)?.contextWindow, 475000);
-	assert.equal(chatGPTModels().find(m => m.id === sol.id)?.contextWindow, 475000);
+test("Astra displays Sol's window while Auto compaction follows each model's own window", () => {
+	const catalog = chatGPTModels();
+	const astraModel = catalog.find(m => m.id === astra.id)!;
+	const solModel = catalog.find(m => m.id === sol.id)!;
+	assert.equal(astraModel.contextWindow, 475_000);
+	assert.equal(solModel.contextWindow, 475_000);
+	assert.equal(compactionThresholdForModel(undefined, astraModel, [], astraModel.contextWindow), 232_560);
+	assert.equal(compactionThresholdForModel(undefined, solModel, [], solModel.contextWindow), 427_500);
+	assert.equal(compactionThresholdForModel(400_000, astraModel, [], astraModel.contextWindow), 400_000);
 });
 
 test("alias resolves only OAuth; native Responses body is stateless/namespaced, image/history preserved and logical output retained", async () => {

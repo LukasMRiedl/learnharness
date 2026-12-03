@@ -15,9 +15,9 @@
  * compaction kicks at turn settle (running during the pause) and every
  * turn start awaits the gate. No mid-run surgery exists.
  *
- * Trigger threshold (owner ruling): effective = min(settings threshold,
- * model contextWindow − 16k reserve). Defaults: threshold 150k, kept
- * tail ~20k recent tokens (pi's defaults, owner-approved). Token
+ * Auto triggers at 90% of the session model's context window, bounded by
+ * the same 16k reserve as a manual threshold. When capacity is unknown,
+ * Auto uses 150k. The kept tail is ~20k recent tokens. Token
  * estimation follows pi's law (2026-10-05 incident fix): anchor on the
  * provider-reported usage of the last assistant message, chars/4 only
  * for messages appended after that anchor; the heuristic alone runs
@@ -53,7 +53,7 @@ export const KEEP_RECENT_TOKENS = 20_000;
  * (not the user's threshold) is the binding constraint (pi's default). */
 export const COMPACTION_RESERVE_TOKENS = 16_384;
 
-/** Factory default for the settings threshold (owner ruling: 150k). */
+/** Auto threshold when no model context window is known. */
 export const DEFAULT_COMPACTION_THRESHOLD_TOKENS = 150_000;
 
 /** Tool-result truncation when serializing the span for the summarizer

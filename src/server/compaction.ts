@@ -34,6 +34,7 @@ import {
 	buildCompactionPrompt,
 	compactionCutIndex,
 	COMPACTION_RESERVE_TOKENS,
+	DEFAULT_COMPACTION_THRESHOLD_TOKENS,
 	estimateContextTokens,
 	estimateTokens,
 	newCompactionMarker,
@@ -48,7 +49,9 @@ import {
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
 import type { PiEngine } from "../agent/models.ts";
+import { chatGPTCompactionWindow } from "../agent/chatgpt-bridge.ts";
 import { runSubagent } from "../agent/subagents/pi-run.ts";
+import { sideContextWindow } from "./side-context-budget.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 
 /** The summarizer's system prompt — server-owned operational framing,
@@ -147,14 +150,25 @@ export async function awaitCompaction(chatId: string): Promise<void> {
 	if (running) await running;
 }
 
-// ─── the effective threshold (owner ruling: min(setting, window − reserve)) ─
-
-/** Resolve the effective trigger. Unknown window → the setting alone
- *  (honest: no fake window — the catalog-index precedent). */
+/** Both Auto and manual thresholds leave room for the next response. */
 export function effectiveThresholdTokens(settingTokens: number | undefined, contextWindowTokens: number | undefined): number {
-	const setting = settingTokens ?? 150_000;
-	if (contextWindowTokens === undefined) return setting;
-	return Math.min(setting, Math.max(contextWindowTokens - COMPACTION_RESERVE_TOKENS, 1));
+	if (contextWindowTokens === undefined || !Number.isSafeInteger(contextWindowTokens) || contextWindowTokens <= 0) {
+		return settingTokens ?? DEFAULT_COMPACTION_THRESHOLD_TOKENS;
+	}
+	const threshold = settingTokens ?? Math.floor(contextWindowTokens * 0.9);
+	return Math.max(1, Math.min(threshold, contextWindowTokens - COMPACTION_RESERVE_TOKENS));
+}
+
+/** Auto uses the actual model's catalog value or its matching CLI report. */
+export function compactionThresholdForModel(
+	settingTokens: number | undefined,
+	model: Pick<PiEngine["model"], "provider" | "id">,
+	messages: readonly LhMessage[],
+	catalogWindow: number | undefined,
+): number {
+	if (settingTokens !== undefined) return effectiveThresholdTokens(settingTokens, catalogWindow);
+	const modelWindow = model.provider === "chatgpt" ? chatGPTCompactionWindow(model.id) ?? catalogWindow : catalogWindow;
+	return effectiveThresholdTokens(undefined, sideContextWindow(messages, model, modelWindow, false));
 }
 
 // ─── the estimate over the ACTIVE projection ────────────────────────────────

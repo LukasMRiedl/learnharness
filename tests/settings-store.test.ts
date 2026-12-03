@@ -92,8 +92,10 @@ describe("the settings store", () => {
 
 	it("reasoning estimation defaults off and explicit choices survive parsing, storage, and resolution", () => {
 		assert.equal(resolveSettings(null).compaction.includeReasoning, false);
+		assert.equal(resolveSettings(null).compaction.thresholdTokens, undefined);
 		writeSettings({ version: 1, compaction: { thresholdTokens: 120_000 } });
 		assert.equal(resolveSettings(readSettings()).compaction.includeReasoning, false, "older records stay on the original estimator");
+		assert.equal(resolveSettings(readSettings()).compaction.thresholdTokens, 120_000);
 		for (const includeReasoning of [true, false]) {
 			const parsed = parseCompactionSettingsBody({ thresholdTokens: 120_000, includeReasoning });
 			assert.ok(parsed.ok);
