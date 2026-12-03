@@ -9,3 +9,5 @@ The demo is a hand-authored illustration of the requested dark theme, not a fres
 The TikZ example uses `blue!70!black`, the exact color targeted by the stylesheet change.
 
 See https://github.com/amosblomqvist/learnharness/discussions/1029 for the individual contributions and their verification results.
+
+The plan-normal and plan-expanded images show the independent app-window plan PR at commit 819e2d18. They use the same full browser viewport. The isolated development checkout only adapts local font loading and the dependency root; its plan UI matches the PR. Expand, restore, and two-stage Escape were checked in the browser; native Electron window gestures were not exercised.
