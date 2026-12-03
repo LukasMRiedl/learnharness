@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
+import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, contextWindowForModel, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
 import { ModelControl, catalogLimits, useModelCatalog, type ModelControlInitial } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
@@ -18,10 +18,7 @@ export function formatContextMeasurement(tokens: number | null, limit: number | 
  * response can supply a denominator. Other providers keep their catalog join. */
 export function contextLimitForModel(model: string | undefined, limits: ReadonlyMap<string, number> | undefined,
 	cliWindow: ReturnType<typeof cliContextWindowOf> = null): number | null {
-	if (!model) return null;
-	if (model.startsWith(`${CLAUDE_CODE_PROVIDER}:`)) return cliWindow?.model === model ? cliWindow.tokens : null;
-	if (model.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) return cliWindow?.model === model ? cliWindow.tokens : (limits?.get(model) ?? null);
-	return limits?.get(model) ?? null;
+	return model ? contextWindowForModel(model, limits?.get(model), cliWindow) ?? null : null;
 }
 
 /**

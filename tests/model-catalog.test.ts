@@ -73,6 +73,11 @@ describe("the model catalog projection", () => {
 			if (m.provider === "claude-code") assert.equal(m.contextWindow, null);
 			else assert.ok(m.contextWindow !== null && m.contextWindow > 0);
 		}
+		const limits = catalogContextLimits();
+		for (const m of models) {
+			const key = `${m.provider}:${m.id}`;
+			assert.equal(limits.get(key) ?? null, m.contextWindow, key);
+		}
 		const glm = models.find((m) => m.id === "z-ai/glm-5.3-flash");
 		assert.ok(glm, "glm-5.3-flash in catalog");
 		assert.deepEqual(glm!.supportedLevels, ["low", "high", "max"]);

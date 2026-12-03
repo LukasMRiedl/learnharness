@@ -49,7 +49,6 @@ import {
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
 import type { PiEngine } from "../agent/models.ts";
-import { chatGPTCompactionWindow } from "../agent/chatgpt-bridge.ts";
 import { runSubagent } from "../agent/subagents/pi-run.ts";
 import { sideContextWindow } from "./side-context-budget.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -167,8 +166,7 @@ export function compactionThresholdForModel(
 	catalogWindow: number | undefined,
 ): number {
 	if (settingTokens !== undefined) return effectiveThresholdTokens(settingTokens, catalogWindow);
-	const modelWindow = model.provider === "chatgpt" ? chatGPTCompactionWindow(model.id) ?? catalogWindow : catalogWindow;
-	return effectiveThresholdTokens(undefined, sideContextWindow(messages, model, modelWindow, false));
+	return effectiveThresholdTokens(undefined, sideContextWindow(messages, model, catalogWindow, false));
 }
 
 // ─── the estimate over the ACTIVE projection ────────────────────────────────

@@ -43,6 +43,7 @@ import { settingsStore } from "../store/settings.ts";
 import { effectiveSettings } from "./stores.ts";
 import { keyValue } from "./keys.ts";
 import type { ChatSettings } from "../core/contracts/chat.ts";
+import { contextWindowForModel } from "../core/native-messages.ts";
 import type {
 	CatalogDefaults,
 	CatalogProvider,
@@ -194,11 +195,7 @@ export function toModelDto(model: Model<Api>): ModelDto {
 			cacheRead: model.cost.cacheRead,
 			cacheWrite: model.cost.cacheWrite,
 		},
-		contextWindow: isClaudeCode
-			? null
-			: isAntigravity
-				? (model.contextWindow > 0 ? model.contextWindow : null)
-				: model.contextWindow,
+		contextWindow: contextWindowForModel(`${model.provider}:${model.id}`, model.contextWindow) ?? null,
 		maxTokens: isClaudeCode
 			? null
 			: isAntigravity
@@ -218,14 +215,16 @@ export function toModelDto(model: Model<Api>): ModelDto {
 export function catalogContextLimits(): Map<string, number> {
 	const keyed = keyedProviderIds();
 	const index = new Map<string, number>();
+	const addWindow = (model: Model<Api>) => {
+		const key = `${model.provider}:${model.id}`;
+		const window = contextWindowForModel(key, model.contextWindow);
+		if (window !== undefined) index.set(key, window);
+	};
 	for (const provider of piModels().getProviders()) {
 		if (!keyed.has(provider.id) || provider.id === CLAUDE_CODE_PROVIDER) continue;
-		for (const model of piModels().getModels(provider.id)) {
-			if (provider.id === ANTIGRAVITY_PROVIDER && model.contextWindow <= 0) continue;
-			index.set(`${provider.id}:${model.id}`, model.contextWindow);
-		}
+		for (const model of piModels().getModels(provider.id)) addWindow(model);
 	}
-	for (const model of [...chatGPTModels(), ...nativeSubscriptionModels()]) index.set(`${model.provider}:${model.id}`, model.contextWindow);
+	for (const model of [...chatGPTModels(), ...nativeSubscriptionModels()]) addWindow(model);
 	return index;
 }
 

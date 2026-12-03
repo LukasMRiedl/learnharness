@@ -6,6 +6,7 @@ import { asAgentMessages, cliContextWindowOf, toLlmMessages, type LhMessage } fr
 import { catalogLimits } from "../components/model-picker.tsx";
 import { contextLimitForModel, formatContextMeasurement } from "../components/stats-bar.tsx";
 import { toModelDto } from "../src/server/model-catalog.ts";
+import { compactionThresholdForModel } from "../src/server/compaction.ts";
 
 function setup() {
 	const writes: { type: string; request_id: string; request: Record<string, string> }[] = [];
@@ -76,9 +77,14 @@ test("per-session metadata survives JSON persistence, never borrows older report
 	assert.equal(first.cliContextWindow, 200000, "provider projection never mutates the stored report");
 	const catalog = new Map([["anthropic:fixture", 100000], ["claude-code:opus", 1000000]]);
 	assert.equal(contextLimitForModel("claude-code:opus", catalog, window), 200000);
+	assert.equal(compactionThresholdForModel(undefined, { provider: "claude-code", id: "opus" }, [first], catalog.get("claude-code:opus")), 180_000);
 	assert.equal(contextLimitForModel("claude-code:sonnet", catalog, window), null);
 	assert.equal(contextLimitForModel("claude-code:opus", catalog, null), null, "no placeholder fallback");
 	assert.equal(contextLimitForModel("anthropic:fixture", catalog, window), 100000);
+	const antigravity = { ...first, provider: "antigravity", model: "fixture", cliContextWindow: 800_000 } as LhMessage;
+	catalog.set("antigravity:fixture", 1_000_000);
+	assert.equal(contextLimitForModel("antigravity:fixture", catalog, cliContextWindowOf([antigravity])), 800_000);
+	assert.equal(compactionThresholdForModel(undefined, { provider: "antigravity", id: "fixture" }, [antigravity], 1_000_000), 720_000);
 	assert.equal(contextLimitForModel(undefined, catalog, window), null);
 	assert.equal(formatContextMeasurement(42000, 200000), "42k / 200k");
 	assert.equal(formatContextMeasurement(42000, null), "42k");

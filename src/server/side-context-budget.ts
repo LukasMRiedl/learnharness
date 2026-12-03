@@ -1,6 +1,6 @@
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import { retryDrops } from "../core/input-events.ts";
-import { cliContextWindowOf, type LhMessage } from "../core/native-messages.ts";
+import { cliContextWindowOf, contextWindowForModel, type LhMessage } from "../core/native-messages.ts";
 import { CLAUDE_CODE_API, CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 
 export const SIDE_CONTEXT_BUDGET_ERROR = "New side-chat exchanges exceed the selected model's context budget. The tutor paused before sending this request. Completed work and all pending side exchanges have been kept. Retry to let normal compaction free older lesson history, or select a model with a larger context window.";
@@ -10,15 +10,12 @@ export const SIDE_CONTEXT_BUDGET_ERROR = "New side-chat exchanges exceed the sel
  * recognizable local pre-dispatch failures, but never through a real response
  * without metadata or a compaction boundary. This does not change UI statistics. */
 export function sideContextWindow(messages: readonly LhMessage[], selected: { provider: string; id: string }, catalogWindow: number | undefined, retry: boolean): number | undefined {
-	if (selected.provider === CLAUDE_CODE_PROVIDER) {
-		const report = cliContextWindowOf(retry ? messages.filter((message) => !isLocalSideBudgetFailure(message, selected.id)) : messages);
-		return report?.model === `${selected.provider}:${selected.id}` ? report.tokens : undefined;
-	}
-	if (selected.provider === ANTIGRAVITY_PROVIDER) {
-		const report = cliContextWindowOf(messages);
-		return report?.model === `${selected.provider}:${selected.id}` ? report.tokens : catalogWindow;
-	}
-	return catalogWindow;
+	const model = `${selected.provider}:${selected.id}`;
+	if (selected.provider !== CLAUDE_CODE_PROVIDER && selected.provider !== ANTIGRAVITY_PROVIDER) return contextWindowForModel(model, catalogWindow);
+	const history = retry && selected.provider === CLAUDE_CODE_PROVIDER
+		? messages.filter((message) => !isLocalSideBudgetFailure(message, selected.id))
+		: messages;
+	return contextWindowForModel(model, catalogWindow, cliContextWindowOf(history));
 }
 
 /** Historical local failures have no new persisted discriminator. Require the
