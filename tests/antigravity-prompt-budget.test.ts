@@ -4,13 +4,29 @@ import { antigravityPromptBytes, assertAntigravityPromptFits, ANTIGRAVITY_MAX_PR
 import { toAntigravityPromptBlocks } from "../src/agent/antigravity/transcript.ts";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 
-test("ACP budget uses aggregate UTF-8 bytes and appended instructions, not characters or image base64", () => {
+test("ACP budget counts UTF-8 text and image-reference reserves, not image base64", () => {
 	const blocks = [{ type: "text" as const, text: "ä😀" }, { type: "image" as const, data: "X".repeat(200_000), mimeType: "image/png" }, { type: "text" as const, text: "ß" }];
-	assert.equal(antigravityPromptBytes(blocks, "ö"), 10);
+	assert.equal(antigravityPromptBytes(blocks), 8 + 512);
 	assert.doesNotThrow(() => assertAntigravityPromptFits(blocks));
-	const boundary = [{ type: "text" as const, text: "ä".repeat((ANTIGRAVITY_MAX_PROMPT_BYTES - 2) / 2) }];
-	assert.doesNotThrow(() => assertAntigravityPromptFits(boundary, "ß"));
-	assert.throws(() => assertAntigravityPromptFits(boundary, "ß!"), /160001 UTF-8 bytes/);
+	const boundary = [{ type: "text" as const, text: "ä".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES / 2) }];
+	assert.doesNotThrow(() => assertAntigravityPromptFits(boundary));
+	assert.throws(() => assertAntigravityPromptFits([...boundary, { type: "text", text: "!" }]), /190977 UTF-8 bytes/);
+});
+
+test("split text is not charged twice for framing, and image references can exhaust the budget", () => {
+	const text = "x".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES - 512);
+	const blocks = [{ type: "text" as const, text: text.slice(0, 1000) }, { type: "text" as const, text: text.slice(1000) }];
+	assert.equal(antigravityPromptBytes(blocks), text.length);
+	const image = { type: "image" as const, data: "aW1hZ2U=", mimeType: "image/png" };
+	assert.doesNotThrow(() => assertAntigravityPromptFits([...blocks, image]));
+	assert.throws(() => assertAntigravityPromptFits([...blocks, image, image]), /too large to transfer safely/);
+});
+
+test("system instructions use the separate ACP field and do not consume the request budget", () => {
+	const messages = [{ role: "user" as const, content: "x".repeat(190_000), timestamp: 1 }];
+	const blocks = toAntigravityPromptBlocks([{ role: "system", content: "s".repeat(47_068), timestamp: 0 }, ...messages]);
+	assert.equal(antigravityPromptBytes(blocks), 190_000);
+	assert.doesNotThrow(() => assertAntigravityPromptFits(blocks));
 });
 
 test("replay measurement includes explain arguments and latest learner result, preserving images and side text", () => {
@@ -27,5 +43,5 @@ test("replay measurement includes explain arguments and latest learner result, p
 	assert.ok(text.includes(answer));
 	assert.ok(text.includes("Side conversation"));
 	assert.deepEqual(blocks.filter(b => b.type === "image"), [image]);
-	assert.equal(antigravityPromptBytes(blocks), Buffer.byteLength(text, "utf8"));
+	assert.equal(antigravityPromptBytes(blocks), Buffer.byteLength(text, "utf8") + 512);
 });

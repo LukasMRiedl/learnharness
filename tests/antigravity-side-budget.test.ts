@@ -68,7 +68,7 @@ for (const oversized of [false, true]) {
 		};
 		const original = [newUserMessage("Teach me."), explanation, question];
 		chatStore.saveMessages(chat.id, original);
-		const sideText = oversized ? "\u6f22".repeat(8000) : "Short clarification";
+		const sideText = oversized ? "\u6f22".repeat(13_000) : "Short clarification";
 		const threads: SideChatThread[] = [{
 			id: "side_explanation",
 			anchor: { messageId: explanation.id, partId: "explanation-t0", blockIndex: 0, blockText: "Synthetic lesson." },
@@ -105,9 +105,9 @@ for (const oversized of [false, true]) {
 					const native = messages as readonly LhMessage[];
 					const projected = toLlmMessages(messages);
 					const systemPrompt = getCurrentSystemPrompt(projected);
-					const byteCount = antigravityPromptBytes(toAntigravityPromptBlocks(projected), systemPrompt);
+					const byteCount = antigravityPromptBytes(toAntigravityPromptBlocks(projected));
 					const bytesWithout = (predicate: (message: LhMessage) => boolean) =>
-						antigravityPromptBytes(toAntigravityPromptBlocks(toLlmMessages(native.filter(message => !predicate(message)))), systemPrompt);
+						antigravityPromptBytes(toAntigravityPromptBlocks(toLlmMessages(native.filter(message => !predicate(message)))));
 					assert.equal(native.filter(isSideEntry).length, 2);
 					assert.equal(native.filter(isLearnerAnswer).length, 1);
 					assert.ok(projectedContextTokens(native, Math.ceil(systemPrompt.length / 4)) < contextWindow - maxTokens);
