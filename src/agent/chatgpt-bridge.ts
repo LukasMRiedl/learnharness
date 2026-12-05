@@ -87,7 +87,7 @@ export function chatGPTConnected(): boolean { const s = chatGPTStatus(); return 
 export function chatGPTBackgroundAllowed(): boolean { const s = chatGPTStatus(); return chatGPTConnected() && s.allowBackgroundUse === true; }
 export function onChatGPTChange(listener: () => void): () => void { bridge().listeners.add(listener); return () => { bridge().listeners.delete(listener); }; }
 export function chatGPTModels(): Model<"openai-responses">[] { return bridge().models; }
-export function chatGPTModel(id: string): Model<"openai-responses"> | undefined { return chatGPTModels().find((m) => m.id === id); }
+export function chatGPTModel(id: string): Model<"openai-responses"> | undefined { return chatGPTModels().find(model => model.id === id); }
 export function chatGPTScope(selectedModelId: string): AdmissionScope {
  const state = bridge();
  if (!chatGPTConnected() || !state.catalogAccount || state.catalogAccount !== state.status.activeId || !chatGPTModel(selectedModelId)) throw new Error("ChatGPT account model catalog is unavailable");
@@ -127,7 +127,9 @@ export async function refreshChatGPTModels(supported: Model<"openai-responses">[
   state.catalogAccount = value.accountId;
   state.models = value.models.flatMap((entry) => {
    const known = supported.find((m) => m.id === entry.id && m.api === "openai-responses");
-   return known ? [{ ...known, contextWindow: windows.get(entry.id) ?? known.contextWindow, provider: "chatgpt", name: entry.name, headers: undefined, samplingParams: undefined, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] : [];
+   if (!known) return [];
+   const contextWindow = windows.get(entry.id) ?? known.contextWindow;
+   return [{ ...known, contextWindow, provider: "chatgpt", name: entry.name, headers: undefined, samplingParams: undefined, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }];
   });
  } catch { if (sequence === state.catalogRequest) clearCatalog(state); }
 }

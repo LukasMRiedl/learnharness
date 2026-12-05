@@ -9,6 +9,7 @@ import {
 	hasCachedAntigravityModels,
 	isVerifiedManagedUsageUpdateRuntime,
 	readAntigravityModelsCache,
+	readAntigravityNativeContextLimits,
 	type AntigravityModelsCache,
 	type DiscoverAntigravityModelsOptions,
 } from "../agent/antigravity/models-discovery.ts";
@@ -17,6 +18,16 @@ import { createAntigravityProvider } from "../agent/antigravity/provider.ts";
 import { createAntigravityStream } from "../agent/antigravity/stream.ts";
 import type { AntigravityModelsStatus } from "../core/contracts/antigravity.ts";
 import { antigravityBinaryPath, antigravityEnabled, antigravitySignedIn } from "./antigravity-config.ts";
+
+let providerStream = createAntigravityStream();
+export const antigravityContextPromptBytes: typeof providerStream.promptBytes = (model, context, options) =>
+	providerStream.promptBytes(model, context, options);
+
+/** Display-only native limits; execution continues to use the provider model unchanged. */
+export function antigravityNativeContextLimits(): Map<string, number> {
+	const runtime = resolveAntigravityRuntimeSync({ binaryPath: antigravityBinaryPath() });
+	return runtime ? readAntigravityNativeContextLimits(runtime) : new Map();
+}
 
 export interface AntigravityAvailabilityDeps {
 	enabled?: () => boolean;
@@ -62,6 +73,7 @@ export function installAntigravityProviderSource(deps: AntigravityAvailabilityDe
 		isSignedIn,
 		resolveRuntime: resolveSync,
 	});
+	providerStream = streamSimple;
 
 	let fingerprint: string | undefined;
 

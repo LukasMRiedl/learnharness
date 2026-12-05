@@ -73,6 +73,11 @@ describe("the model catalog projection", () => {
 			if (m.provider === "claude-code") assert.equal(m.contextWindow, null);
 			else assert.ok(m.contextWindow !== null && m.contextWindow > 0);
 		}
+		const limits = catalogContextLimits();
+		for (const m of models) {
+			const key = `${m.provider}:${m.id}`;
+			assert.equal(limits.get(key) ?? null, m.contextWindow, key);
+		}
 		const glm = models.find((m) => m.id === "z-ai/glm-5.3-flash");
 		assert.ok(glm, "glm-5.3-flash in catalog");
 		assert.deepEqual(glm!.supportedLevels, ["low", "high", "max"]);
@@ -135,6 +140,19 @@ describe("the model catalog projection", () => {
 		assert.ok(dto.cost);
 		assert.equal(dto.cost.input, raw.cost.input);
 		assert.equal(dto.contextWindow, raw.contextWindow);
+	});
+
+	it("Antigravity display uses verified native limits without mutating execution metadata", () => {
+		for (const [id, nominal, native] of [
+			["gemini-4-neon", 1_048_576, 512_000],
+			["claude-opus-5-5", 1_000_000, 840_000],
+		] as const) {
+			const raw = { ...glmModel(), provider: "antigravity", id, contextWindow: nominal };
+			const before = structuredClone(raw);
+			assert.equal(toModelDto(raw, { nativeContextWindow: native }).contextWindow, native);
+			assert.equal(toModelDto(raw).contextWindow, null, "nominal capacity is not proof of the connection limit");
+			assert.deepEqual(raw, before, "model identity and native continuation fingerprint stay unchanged");
+		}
 	});
 });
 

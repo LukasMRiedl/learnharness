@@ -507,11 +507,8 @@ export interface GraphSettings {
 /**
  * COMPACTION (owner round 14, 2026-10-05): the context-fitting mechanic's
  * user-facing controls: the trigger threshold and opt-in reasoning accounting.
- * The effective trigger is min(this, model contextWindow − 16k reserve)
- * (owner ruling: on big models the setting rules; on small ones the
- * window rules before the provider overflows).
- *
- * FACTORY DEFAULT 150_000 (owner ruling).
+ * An absent threshold selects Auto, resolved against the session model.
+ * A numeric threshold is capped by the model window minus the reserve.
  *
  * FLOOR 32_000 (implementer's call, the chunk-budget discipline): below
  * the kept tail (20k) + a summary the chat would re-compact every turn —
@@ -575,7 +572,7 @@ export interface FactorySettings {
 		};
 	};
 	graph: Required<GraphSettings>;
-	compaction: Required<CompactionSettings>;
+	compaction: { includeReasoning: boolean };
 }
 
 export const FACTORY_SETTINGS: FactorySettings = {
@@ -597,7 +594,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		mdRendering: { headingWeight: 900, boldColor: null, italicColor: null },
 	},
 	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
-	compaction: { thresholdTokens: 150_000, includeReasoning: false },
+	compaction: { includeReasoning: false },
 };
 
 /** The chunk budget's validated floor (GraphSettings.extractionChunkTokens

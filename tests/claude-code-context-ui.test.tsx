@@ -19,13 +19,13 @@ let root: Root | undefined, host: HTMLDivElement | undefined;
 afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); root = undefined; globalThis.fetch = originalFetch; });
 
 test("compact CLI context is numeric only; effective-window explanation appears only in expanded session metadata", async () => {
-	const catalog: ModelCatalogResponse = { models: CLAUDE_CODE_MODELS.map(toModelDto), providers: [],
+	const catalog: ModelCatalogResponse = { models: CLAUDE_CODE_MODELS.map(model => toModelDto(model)), providers: [],
 		slots: { strong: null, cheap: null, vision: null }, defaults: null,
 		rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null } };
 	globalThis.fetch = (async (url) => {
 		if (url === "/api/models") return Response.json(catalog);
 		if (url === "/api/settings") return Response.json({ settings: { models: {} } });
-		if (url === "/api/chats/cli-session") return Response.json({ settings: { model: { provider: "claude-code", id: "opus" } } });
+		if (url === "/api/chats/cli-session/settings") return Response.json({ settings: { model: { provider: "claude-code", id: "opus" } } });
 		throw new Error(`unexpected request ${url}`);
 	}) as typeof fetch;
 	host = document.createElement("div"); document.body.append(host); root = createRoot(host);

@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
+import { compactionThresholdForModel } from "../src/server/compaction.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideContextWindow } from "../src/server/side-context-budget.ts";
 
 const selected = { provider: "claude-code", id: "opus" };
@@ -11,6 +12,12 @@ const report: LhMessage = { ...fauxAssistantMessage("Explanation"), ...stamp, id
 const local: LhMessage = { ...fauxAssistantMessage("", { stopReason: "error", errorMessage: SIDE_CONTEXT_BUDGET_ERROR }), ...stamp, id: "local" };
 const marker = newCompactionMarker("Summary", { firstKeptMessageId: report.id, tokensBefore: 60_000, at: "2026-11-10T00:00:00Z" });
 const resolve = (messages: LhMessage[], retry = true) => sideContextWindow(messages, selected, undefined, retry);
+
+it("Auto compaction uses a matching CLI runtime window when available", () => {
+	assert.equal(compactionThresholdForModel(undefined, selected, [report], undefined), 900_000);
+	assert.equal(compactionThresholdForModel(undefined, { ...selected, id: "sonnet" }, [report], undefined), 150_000);
+	assert.equal(compactionThresholdForModel(120_000, selected, [report], undefined), 120_000);
+});
 
 describe("side admission's genuine CLI window", () => {
 	it("uses matching session metadata, never the CLI catalog placeholder", () => {

@@ -127,6 +127,15 @@ export function cliContextWindowOf(messages: readonly LhMessage[]): { model: str
 	return null;
 }
 
+/** Use the selected model's catalog window or its matching CLI session report. */
+export function contextWindowForModel(model: string, catalogWindow: number | undefined, cliReport: ReturnType<typeof cliContextWindowOf> = null): number | undefined {
+	const isClaudeCode = model.startsWith(`${CLAUDE_CODE_PROVIDER}:`);
+	const isAntigravity = model.startsWith(`${ANTIGRAVITY_PROVIDER}:`);
+	let window = isClaudeCode ? undefined : catalogWindow;
+	if ((isClaudeCode || isAntigravity) && cliReport?.model === model) window = cliReport.tokens;
+	return window !== undefined && Number.isSafeInteger(window) && window > 0 ? window : undefined;
+}
+
 /** A record message list is assignable to the agent's context — that IS
  *  the replay (ui-stream/chat-handler assign it to initialState.messages). */
 export function asAgentMessages(messages: readonly LhMessage[]): AgentMessage[] {

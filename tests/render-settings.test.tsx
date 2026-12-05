@@ -160,6 +160,10 @@ describe("AgentSection (thin SSR)", () => {
 				onSectionChange={() => {}} onModelsChange={() => {}} onCompactionChange={() => {}}
 			/>);
 			const context = html.split('data-testid="group-context"')[1]?.split('data-testid="group-prompts"')[0] ?? "";
+			const threshold = tagOf(context, "input-compaction-threshold");
+			assert.ok(threshold.includes('placeholder="Auto"'));
+			assert.ok(threshold.includes(includeReasoning === undefined ? 'value=""' : 'value="120000"'));
+			assert.ok(context.includes(includeReasoning === undefined ? "Auto · 90% of model window" : "120000 tok"));
 			const toggle = tagOf(context, "toggle-include-reasoning-in-token-estimates-openai-responses-only-");
 			assert.ok(toggle.includes('role="switch"'));
 			assert.ok(toggle.includes(`aria-checked="${includeReasoning === true}"`));

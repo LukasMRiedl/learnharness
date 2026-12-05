@@ -623,11 +623,15 @@ describe("the compaction service", () => {
 		}
 	});
 
-	it("effectiveThresholdTokens: the setting rules big windows; the window rule binds small ones", () => {
+	it("resolves Auto against the model window and caps manual thresholds at the reserved headroom", () => {
 		assert.equal(effectiveThresholdTokens(150_000, 200_000), 150_000);
-		assert.equal(effectiveThresholdTokens(150_000, 100_000), 100_000 - 16_384);
-		assert.equal(effectiveThresholdTokens(undefined, 200_000), 150_000);
+		assert.equal(effectiveThresholdTokens(150_000, 100_000), 83_616);
+		assert.equal(effectiveThresholdTokens(120_000, undefined), 120_000);
+		assert.equal(effectiveThresholdTokens(undefined, 200_000), 180_000);
+		assert.equal(effectiveThresholdTokens(undefined, 100_000), 83_616);
+		assert.equal(effectiveThresholdTokens(undefined, 10_000), 1);
 		assert.equal(effectiveThresholdTokens(undefined, undefined), 150_000);
+		assert.equal(effectiveThresholdTokens(undefined, 0), 150_000);
 	});
 
 	it("kickCompaction: fire-and-forget, registry-set, over-threshold only", async () => {

@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
+import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, contextWindowForModel, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
 import { ModelControl, catalogLimits, useModelCatalog, type ModelControlInitial } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
@@ -14,14 +14,13 @@ export function formatContextMeasurement(tokens: number | null, limit: number | 
 	return limit === null ? numerator : `${numerator} / ${formatTokens(limit)}`;
 }
 
-/** CLI aliases have no global catalog limit: only this session's matching
- * response can supply a denominator. Other providers keep their catalog join. */
+/** Antigravity's catalog carries the native limit; its session updates carry
+ * the nominal window. Claude Code reports its effective limit per session. */
 export function contextLimitForModel(model: string | undefined, limits: ReadonlyMap<string, number> | undefined,
 	cliWindow: ReturnType<typeof cliContextWindowOf> = null): number | null {
 	if (!model) return null;
-	if (model.startsWith(`${CLAUDE_CODE_PROVIDER}:`)) return cliWindow?.model === model ? cliWindow.tokens : null;
-	if (model.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) return cliWindow?.model === model ? cliWindow.tokens : (limits?.get(model) ?? null);
-	return limits?.get(model) ?? null;
+	const report = model.startsWith(`${ANTIGRAVITY_PROVIDER}:`) ? null : cliWindow;
+	return contextWindowForModel(model, limits?.get(model), report) ?? null;
 }
 
 /**
@@ -39,8 +38,8 @@ export function contextLimitForModel(model: string | undefined, limits: Readonly
  * calculator. Missing cost stays "—", never fake zero. Context is a separate
  * completed-conversation measurement, never a money-log/summarizer fold or
  * transcript estimate. Its denominator follows the selected model, from the
- * catalog or the session's CLI report; model changes preserve the numerator.
- * Successful compaction clears the numerator and any old CLI report.
+ * catalog or Claude Code's session report; model changes preserve the numerator.
+ * Successful compaction clears the numerator and Claude Code's old report.
  */
 export function StatsBar({
 	turns,
@@ -89,8 +88,7 @@ export function StatsBar({
 	const popupLayer = usePopoverDismiss(barRef, open && !!(chatId || turns.length), () => setOpen(false), { layerRootRef: panelRef, insideRef: panelRef });
 	const anchorName = `--lh-stats-${popupLayer.id.replace(/[^a-zA-Z0-9-]/g, "")}`;
 	const portal = open ? controller.getPortalContainer(barRef.current) : null;
-	// The picker reports its effective selection. CLI windows are session-
-	// scoped; unknown metadata always means usage-only, never a guessed maximum.
+	// The picker reports its effective selection. Unknown limits show usage only.
 	const { catalog } = useModelCatalog();
 	const limits = useMemo(() => (catalog ? catalogLimits(catalog) : undefined), [catalog]);
 	const limit = contextLimitForModel(selectedModel, limits, cliContextWindow);

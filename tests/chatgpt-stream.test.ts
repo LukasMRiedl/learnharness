@@ -9,6 +9,8 @@ import { backgroundCaptureDir, backgroundCaptureStream, createBackgroundCapture 
 import { piModels, piEngineForSpec } from "../src/agent/models.ts";
 import { chatGPTAbortController, chatGPTModels, refreshChatGPTModels } from "../src/agent/chatgpt-bridge.ts";
 import { chatGPTHistory, chatGPTPayload } from "../src/agent/chatgpt-stream.ts";
+import { compactionThresholdForModel } from "../src/server/compaction.ts";
+import { catalogContextLimits, toModelDto } from "../src/server/model-catalog.ts";
 
 const originalSend = Object.getOwnPropertyDescriptor(process, "send");
 const originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
@@ -22,11 +24,21 @@ let requests: { authorization: string | null; body: Record<string, any>; url: st
 let responseEvents: unknown[] = [];
 const ipc = (value: unknown) => (process.emit as (name: string, value: unknown) => boolean)("message", value);
 const model = piModels().getModel("openai", "gpt-5") as Model<"openai-responses">;
+const astra = { ...model, id: "gpt-6-astra" };
+const sol = { ...model, id: "gpt-6.1-sol" };
+const modelCatalog = [
+	{ id: model.id, name: "Scratch account model" },
+	{ id: astra.id, name: "Astra" },
+	{ id: sol.id, name: "Sol" },
+	{ id: "unknown-capabilities", name: "Do not invent capabilities" },
+];
 const status = { available: true, pending: false, allowBackgroundUse: false, activeId: "scratch-account", accounts: [{ id: "scratch-account", email: "dummy@example.invalid", registration: "oaiapp_scratch", connected: true, planEnabled: true, background: false }], error: null };
 before(async () => {
 	catalogDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-codex-catalog-"));
 	process.env.CODEX_HOME = catalogDir;
 	fs.writeFileSync(path.join(catalogDir, "models_cache.json"), JSON.stringify({ models: [
+		{ slug: astra.id, context_window: 272000, max_context_window: 872000, effective_context_window_percent: 95 },
+		{ slug: sol.id, context_window: 500000, max_context_window: 872000, effective_context_window_percent: 95 },
 		{ slug: model.id, context_window: 500000, max_context_window: 872000, effective_context_window_percent: 95 },
 	] }));
 	process.env.LH_DESKTOP_SERVER = "1"; process.env.LH_DESKTOP_API_SECRET = "d".repeat(64);
@@ -36,12 +48,12 @@ before(async () => {
 	Object.defineProperty(process, "send", { configurable: true, value: (message: any, callback?: () => void) => {
 		queueMicrotask(() => {
 			ipc({ channel: "lh:chatgpt", id: message.id, op: message.op,
-				...(message.op === "lease" && leaseError ? { ok: false, error: leaseError, stamp: { epoch: 1, authorityRevision: 1, revision: 1 } } : { ok: true, value: message.op === "lease" ? { accessToken: "scratch-oauth-only", accountId: "scratch-account", epoch: 1, authorityRevision: 1, revision: 1 } : { epoch: 1, authorityRevision: 1, revision: 1, status, accountId: "scratch-account", models: [{ id: model.id, name: "Scratch account model" }, { id: "unknown-capabilities", name: "Do not invent capabilities" }] } }),
+				...(message.op === "lease" && leaseError ? { ok: false, error: leaseError, stamp: { epoch: 1, authorityRevision: 1, revision: 1 } } : { ok: true, value: message.op === "lease" ? { accessToken: "scratch-oauth-only", accountId: "scratch-account", epoch: 1, authorityRevision: 1, revision: 1 } : { epoch: 1, authorityRevision: 1, revision: 1, status, accountId: "scratch-account", models: modelCatalog } }),
 			});
 		});
 		callback?.(); return true;
 	} });
-	await refreshChatGPTModels([model]);
+	await refreshChatGPTModels([model, astra, sol]);
 	globalThis.fetch = async (input, init) => {
 		const req = new Request(input, init);
 		requests.push({ authorization: req.headers.get("authorization"), body: JSON.parse(await req.text()), url: req.url });
@@ -63,10 +75,28 @@ const complete = (output: unknown[] = []) => ({ type: "response.completed", resp
 const context = () => normalizeContext({ systemPrompt: "Scratch teacher instructions", messages: [{ role: "user", content: [{ type: "text", text: "Scratch learning material" }, { type: "image", data: "c2NyYXRjaA==", mimeType: "image/png" }], timestamp: 1 }], tools: [{ name: "scratch_tool", description: "Scratch local tool", parameters: Type.Object({ value: Type.String() }) }] });
 
 test("catalog intersects supported capabilities, without inventing model limits", () => {
-	assert.equal(chatGPTModels().length, 1);
+	assert.deepEqual(chatGPTModels().map(m => m.id), [model.id, astra.id, sol.id]);
 	assert.equal(chatGPTModels()[0]!.provider, "chatgpt");
 	assert.equal(chatGPTModels()[0]!.contextWindow, 475000);
 	assert.deepEqual(chatGPTModels()[0]!.input, model.input);
+});
+
+test("the model picker and Auto compaction use each ChatGPT model's own effective window", () => {
+	const catalog = chatGPTModels();
+	const limits = catalogContextLimits();
+	for (const [id, expectedWindow, expectedThreshold] of [
+		[astra.id, 258_400, 232_560],
+		[sol.id, 475_000, 427_500],
+		[model.id, 475_000, 427_500],
+	] as const) {
+		const connectedModel = catalog.find(m => m.id === id)!;
+		const window = limits.get(`chatgpt:${id}`);
+		assert.equal(toModelDto(connectedModel).contextWindow, expectedWindow);
+		assert.equal(window, expectedWindow);
+		assert.equal(compactionThresholdForModel(undefined, connectedModel, [], window), expectedThreshold);
+	}
+	const astraModel = catalog.find(m => m.id === astra.id)!;
+	assert.equal(compactionThresholdForModel(400_000, astraModel, [], limits.get(`chatgpt:${astra.id}`)), 242_016);
 });
 
 test("alias resolves only OAuth; native Responses body is stateless/namespaced, image/history preserved and logical output retained", async () => {
