@@ -30,7 +30,7 @@ import {
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
-import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
+import { AssistantTranscriptParts } from "@/components/assistant-transcript-parts";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { ToolPartRenderer } from "@/components/plugin-renderers";
@@ -1930,8 +1930,12 @@ export function Chat({
 							)}
 
 							{/* `mi` stays the index in the WHOLE history (phases[mi] etc.). */}
-							{(renderFrom ? messages.slice(renderFrom) : messages).map((m, k, _rendered, mi = k + renderFrom) =>
-								m.role === "user" && isSubagentSteer(m) ? (
+							{(renderFrom ? messages.slice(renderFrom) : messages).map((m, k, _rendered, mi = k + renderFrom) => {
+								const teachingStarts = m.role === "assistant" && mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach"
+									? teachStepIndex(m.parts)
+									: undefined;
+								const sideEntriesByIndex = sideEntries.get(m.id);
+								return m.role === "user" && isSubagentSteer(m) ? (
 									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
 									// artifact card sits in the transcript column directly, full width
 									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
@@ -2009,11 +2013,7 @@ export function Chat({
 									PREPENDED, never a replacement branch: the teach group is a real
 									message with content — a replacement ternary swallowed the entire
 									first lesson block (the Lacan session, 2026-09-27). */}
-									{m.role === "assistant" &&
-									mi > 0 &&
-									phases[mi] === "teach" &&
-									phases[mi - 1] !== "teach" &&
-									teachStepIndex(m.parts) === -1 ? (
+									{teachingStarts === -1 ? (
 										<PhaseDivider key={`teach-${m.id || `m-${mi}`}`} phase="teach" />
 									) : null}
 									{m.role === "user" ? (
@@ -2050,19 +2050,13 @@ export function Chat({
 									) : (
 									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined} data-session-find-group="">
 									<MessageContent className="w-full" data-session-find-group="">
-											{m.parts.map((part, pi) => {
+											<AssistantTranscriptParts
+												parts={m.parts}
+												isStreaming={status === "streaming" && mi === messages.length - 1}
+												hasStepBoundary={pi => teachingStarts === pi || sideEntriesByIndex?.has(pi) === true}
+												renderPart={(part, pi) => {
 												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
 												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
-												const isLastPart = mi === messages.length - 1 && pi === m.parts.length - 1;
-												// The step boundary where teaching begins (round 8): when
-												// the teach flip happens in a LATER step, its PhaseDivider
-												// replaces this boundary's plain hairline.
-												const teachBoundary =
-													m.role === "assistant" &&
-													mi > 0 &&
-													phases[mi] === "teach" &&
-													phases[mi - 1] !== "teach" &&
-													teachStepIndex(m.parts) === pi;
 												// A tool call that errored BACK TO THE AGENT (validation
 												// failure, malformed args) is invisible work — the agent
 												// reads the error and retries. Owner ruling 2026-09-26:
@@ -2100,17 +2094,10 @@ export function Chat({
 															</div>
 														);
 													}
-													case "reasoning":
-														return (
-															<Reasoning key={pi} isStreaming={status === "streaming" && isLastPart} className="mb-2">
-																<ReasoningTrigger />
-																<ReasoningContent>{part.text ?? ""}</ReasoningContent>
-															</Reasoning>
-														);
 													case "step-start":
 														return <Fragment key={`step-${pi}`}>
-															{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
-															{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
+															{renderSideEntry(sideEntriesByIndex?.get(pi))}
+															{teachingStarts === pi ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
 														</Fragment>;
 													case "data-plan-block":
 														// The plan in the chat (wave 4): a frozen snapshot
@@ -2150,13 +2137,15 @@ export function Chat({
 														return null;
 													}
 												}
-											})}
-										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
+											}}
+											/>
+										{m.role === "assistant" && renderSideEntry(sideEntriesByIndex?.get(m.parts.length))}
 										</MessageContent>
 									</Message>
 									)}
 								</Fragment>
-							))}
+								);
+							})}
 
 							{/* THE placeholder, ACTION-gated (owner, optimistic round
 							    3, 2026-10-02): spinner + shimmered Thinking… from the
