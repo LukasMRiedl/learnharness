@@ -109,6 +109,68 @@ synthetic summary and saved usage; it does not measure real provider input.
 
 Implementation: [`server/compaction.ts`](../src/server/compaction.ts), [`context-usage.ts`](../src/core/context-usage.ts), [`server/pricing.ts`](../src/server/pricing.ts). Regressions: `compaction-native-parity`, `context-usage`, `pricing-native-parity`, `subscription-usage`, and `session-cache-hit-rate` under `tests/`, plus CLI/custom-provider suites.
 
+## Antigravity context display
+
+Antigravity's nominal ACP `usage_update.size` can exceed the native connection
+budget. Model menus, the session meter and background activity therefore show
+the separately verified `nativeContextWindow` from the connection catalog.
+Unverified values remain unknown; a nominal session report does not override them.
+These display values do not change Pi model metadata, continuation fingerprints,
+request budgets or automatic compaction thresholds.
+
+On 2026-12-04, eight isolated successful turns with agy 1.5.20 recorded native
+`max_context_tokens`: 512,000 for Gemini 4 Neon, Carbon and Hydrogen and their
+available Orchestrator variants; 840,000 for Claude Opus 5.5 and Sonnet 5.5.
+Each value belongs to the tested model ID and runtime, including each separate
+Orchestrator entry model; it does not assert a later handoff model's capacity.
+Refreshing the catalog preserves these observations only for the same runtime
+source, kind, version, executable path and model ID. A changed runtime requires
+new verification. The live catalog, rather than an old saved list, determines
+which models remain selectable.
+
+## Antigravity request text budget
+
+The model token window and the CLI's single-request text budget are separate.
+With `agy` 1.5.20 and `gemini-4-neon`, synthetic probes on 2026-12-04 confirmed
+that the assembled `<USER_REQUEST>` is truncated at 192,000 UTF-8 bytes. At
+191,000 bytes of ASCII or Unicode text, the model returned random markers from
+both ends; at 192,100 bytes, the final marker was absent. The stored generation
+request confirmed the exact byte cut. A separate 47,068-byte system prompt was
+read in full in both cases. This is measured CLI behavior, not an ACP protocol
+limit or a 192k-token model window.
+
+LearnHarness allows 190,976 bytes for replay text and image-reference reserves,
+leaving 1,024 bytes for CLI framing (observed: 417–420 bytes). It reserves a
+further 512 bytes per image for the generated path/metadata (observed in this
+profile: about 187 bytes per image plus 114 shared bytes); image base64 is sent
+separately. ACP concatenates text blocks without extra separators. These
+reserves are conservative application allowances; recheck them when the CLI's
+serialization or profile layout changes.
+
+ACP sends `systemPromptAppend` separately. System instructions count toward the
+model token window through reported usage or the composed prompt estimate.
+
+After a clean lesson or practice turn, LearnHarness can save an ACP checkpoint. With the same
+model, reasoning level, system instructions, tool declarations, runtime and
+profile, LearnHarness verifies that the saved history is an exact prefix of the
+current model-facing conversation. It can then call `session/resume` and send
+only new user blocks. An open MCP tool call can continue through its original
+connection with its matching tool result and zero replay bytes. Changes to the
+prefix or configuration, including a change from Prober to Teacher, use a
+fresh ACP session. If resumption fails before sending, the full replay must fit
+the same budget.
+
+Preflight and side delivery budget the text and image references the selected
+route would actually send. A fresh session budgets the full replay. A resumed
+session budgets its new input, which still has a 190,976-byte allowance per
+request. Compaction summary requests and the history retained after compaction
+continue to use the fresh-session byte budget.
+
+Neon can compact inside the CLI at around 512,000 context tokens, ahead of the
+reported model window. LearnHarness caps its Neon compaction threshold at
+495,616 tokens to leave its existing 16,384-token reserve. Lower manual and
+model-based thresholds still apply.
+
 ## Upstream attribution
 
 The cutoff/estimator port adapts MIT-licensed code from

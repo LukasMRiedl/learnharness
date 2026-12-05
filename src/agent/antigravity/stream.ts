@@ -36,6 +36,7 @@ import {
 	findParkedAntigravityProcess,
 	parkAntigravityProcess,
 	registerActiveAntigravityProcess,
+	releaseParkedAntigravitySession,
 	shutdownAntigravityProcesses,
 	unparkAntigravityProcess,
 	unregisterActiveAntigravityProcess,
@@ -49,6 +50,7 @@ import {
 	buildAntigravityEnvironment,
 	ensureAntigravityProfile,
 	isAntigravityProfileSignedIn,
+	resolveAntigravityProfileDir,
 } from "./profile.ts";
 import { configurationForReuse, conversationForReuse } from "./reuse-context.ts";
 import {
@@ -63,6 +65,12 @@ import {
 	isEmptyThinkingOnlyStop,
 } from "../empty-response-guard.ts";
 import { toAntigravityPromptBlocks } from "./transcript.ts";
+import { prepareAntigravityMcpProfile } from "./mcp-profile.ts";
+import { antigravityPromptBytes, assertAntigravityPromptFits } from "./prompt-budget.ts";
+import {
+	antigravityStateHash, consumeAntigravityCheckpoint, createAntigravitySessionRunDir,
+	readAntigravityCheckpoint, writeAntigravityCheckpoint, type AntigravityCheckpoint,
+} from "./session-cache.ts";
 
 export { shutdownAntigravityProcesses, toAntigravityPromptBlocks };
 
@@ -403,6 +411,9 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 	private pendingError: string | undefined;
 	private completedResponse: AcpPromptResponse | undefined;
 	private contextWindow: number | undefined;
+	private profileDir: string | undefined;
+	private persistSession = false;
+	private preserveRunDir = false;
 
 	constructor(
 		private turn: AcpTurn,
@@ -422,19 +433,46 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		profileDir: string;
 		baseEnv: Record<string, string | undefined>;
 		spawnProcess?: typeof spawn;
+		checkpoint: AntigravityCheckpoint | null;
+		persistSession: boolean;
 	}): Promise<void> {
+		const tools = getCurrentTools(input.context.messages);
+		const systemPrompt = getCurrentSystemPrompt(input.context.messages);
+		this.profileDir = input.profileDir;
+		this.persistSession = input.persistSession;
+		let checkpoint = input.checkpoint;
+		let promptBlocks = toAntigravityPromptBlocks(checkpoint
+			? input.context.messages.filter((m) => m.role !== "system").slice(checkpoint.prefixLength)
+			: input.context.messages);
+		assertAntigravityPromptFits(promptBlocks);
+		if (checkpoint && !consumeAntigravityCheckpoint(input.profileDir, this.sessionId!, checkpoint)) {
+			checkpoint = null;
+			promptBlocks = toAntigravityPromptBlocks(input.context.messages);
+			assertAntigravityPromptFits(promptBlocks);
+		}
+		if (input.persistSession && !checkpoint) {
+			const obsolete = readAntigravityCheckpoint(input.profileDir, this.sessionId!);
+			if (obsolete && consumeAntigravityCheckpoint(input.profileDir, this.sessionId!, obsolete)) {
+				fs.rmSync(obsolete.runDir, { recursive: true, force: true });
+			}
+		}
 		registerActiveAntigravityProcess(this);
 		this.setSignal(input.options?.signal);
+		// A replaced transcript may no longer contain the old pending tool IDs.
+		await releaseParkedAntigravitySession(this.sessionId);
 		if (this.stopping) {
 			await this.cleanup(true);
 			return;
 		}
 
-		const tools = getCurrentTools(input.context.messages);
-		const systemPrompt = getCurrentSystemPrompt(input.context.messages);
-		const promptBlocks = toAntigravityPromptBlocks(input.context.messages);
-
-		const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-turn-"));
+		let runDir = checkpoint?.runDir;
+		if (!runDir && this.persistSession) {
+			try { runDir = createAntigravitySessionRunDir(input.profileDir, this.sessionId!); }
+			catch { this.persistSession = false; }
+		}
+		runDir ??= fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-turn-"));
+		this.contextWindow = checkpoint?.contextWindow;
+		this.turn.setContextWindow(this.contextWindow);
 		const cwd = path.join(runDir, "cwd");
 		const tempDir = path.join(runDir, "tmp");
 		fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
@@ -453,9 +491,14 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		}
 		this.bridge = bridge;
 
+		// ACP's inline MCP schema has no timeout setting. The CLI's private
+		// config can keep learner questions open while sharing the native history.
+		const mcpProfileDir = input.runtime.kind === "cli" && tools.length > 0
+			? prepareAntigravityMcpProfile(input.profileDir, runDir, bridge.toAcpMcpServer(), tools.map((tool) => tool.name), this.platform)
+			: input.profileDir;
 		const env = buildAntigravityEnvironment({
 			baseEnv: input.baseEnv,
-			geminiHome: input.profileDir,
+			geminiHome: mcpProfileDir,
 			tempDir,
 			harnessPath: input.runtime.harnessPath,
 			platform: this.platform,
@@ -468,13 +511,14 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			cwd,
 			env,
 			runtime: input.runtime,
-			profileDir: input.profileDir,
+			profileDir: mcpProfileDir,
 			platform: this.platform,
 			spawnProcess: input.spawnProcess,
 			approvePermission: (params) =>
 				!this.stopping && !this.closed &&
 				isDeclaredLearnHarnessMcpPermission(params, declaredToolNames, this.acpSessionId),
-			onSessionUpdate: (_sid, update) => {
+			onSessionUpdate: (sid, update) => {
+				if (this.acpSessionId && sid !== this.acpSessionId) return;
 				if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
 					latestConfigOptions = update.configOptions;
 				}
@@ -528,15 +572,34 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		this.client = client;
 
 		try {
-			await client.initialize();
+			const initialized = await client.initialize();
 			if (this.stopping) return;
-
-			const sessionResult = await client.sessionNew({
+			const capabilities = initialized.agentCapabilities?.sessionCapabilities;
+			const canResume = isPlainRecord(capabilities) && capabilities.resume !== undefined && capabilities.resume !== false && capabilities.resume !== null;
+			this.persistSession &&= canResume;
+			const sessionParams = {
 				cwd,
-				mcpServers: [bridge.toAcpMcpServer()],
+				mcpServers: mcpProfileDir === input.profileDir ? [bridge.toAcpMcpServer()] : [],
 				systemPromptAppend: systemPrompt,
 				disabledTools: [...ANTIGRAVITY_DISABLED_TOOLS],
-			});
+			};
+			let sessionResult;
+			if (checkpoint && canResume) {
+				try {
+					this.acpSessionId = checkpoint.acpSessionId;
+					sessionResult = await client.sessionResume({ ...sessionParams, sessionId: checkpoint.acpSessionId });
+					sessionResult = { ...sessionResult, sessionId: checkpoint.acpSessionId };
+				} catch {
+					// No prompt has been dispatched; a full replay remains safe if it fits.
+					checkpoint = null;
+					this.acpSessionId = null;
+				}
+			}
+			if (!sessionResult) {
+				promptBlocks = toAntigravityPromptBlocks(input.context.messages);
+				assertAntigravityPromptFits(promptBlocks);
+				sessionResult = await client.sessionNew(sessionParams);
+			}
 			this.acpSessionId = sessionResult.sessionId;
 			if (this.stopping) return;
 
@@ -577,6 +640,8 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			if (this.stopping) return;
 
 			if (!this.turn.finished && isEmptyThinkingOnlyStop(mapStopReason(response.stopReason), this.turn.getMessage())) {
+				// This hidden user retry is absent from the persisted LearnHarness transcript.
+				this.persistSession = false;
 				this.turn.prepareForRetry();
 				response = await client.prompt(sessionResult.sessionId, [
 					{ type: "text", text: EMPTY_RESPONSE_RETRY_PROMPT },
@@ -590,8 +655,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 					this.turn.fail(EMPTY_RESPONSE_ERROR_MESSAGE, "error");
 					await this.cleanup();
 				} else {
-					this.turn.finishPrompt(response);
-					await this.cleanup();
+					await this.complete(response);
 				}
 			} else if (this.admitted.length > 0) {
 				// Antigravity ended the prompt while LearnHarness was parked waiting on admitted tool results.
@@ -606,6 +670,33 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			const raw = error instanceof Error ? error.message : String(error);
 			const formatted = formatAntigravityError(raw, client.stderrTail(), this.platform);
 			this.fail(formatted);
+		}
+	}
+
+	private async complete(response: AcpPromptResponse): Promise<void> {
+		const runDir = this.runDir;
+		this.preserveRunDir = this.persistSession && response.stopReason === "end_turn" &&
+			!!this.acpSessionId && !!runDir && this.admitted.length === 0 &&
+			(this.bridge?.getPendingToolCalls().length ?? 0) === 0;
+		try {
+			// Remain visible to logout/shutdown until publication is finished.
+			await this.cleanup(false, true).catch((error) => console.warn("Antigravity cleanup failed:", error));
+			this.turn.finishPrompt(response);
+			if (!this.persistSession || !this.preserveRunDir || !runDir) return;
+			try {
+				const conversation = [...this.conversation, ...conversationForReuse([this.turn.getMessage()])];
+				writeAntigravityCheckpoint(this.profileDir!, this.sessionId!, {
+					schema: 1, acpSessionId: this.acpSessionId!, runDir,
+					configurationHash: antigravityStateHash(this.configuration),
+					prefixHash: antigravityStateHash(conversation), prefixLength: conversation.length,
+					...(this.contextWindow ? { contextWindow: this.contextWindow } : {}),
+				});
+			} catch (error) {
+				console.warn("Could not retain Antigravity session checkpoint:", error instanceof Error ? error.message : String(error));
+				try { fs.rmSync(runDir, { recursive: true, force: true }); } catch { /* Best effort scratch cleanup. */ }
+			}
+		} finally {
+			unregisterActiveAntigravityProcess(this);
 		}
 	}
 
@@ -668,8 +759,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		if (this.completedResponse && (this.bridge?.getPendingToolCalls().length ?? 0) === 0) {
 			const response = this.completedResponse;
 			this.completedResponse = undefined;
-			this.turn.finishPrompt(response);
-			void this.cleanup();
+			void this.complete(response);
 			return;
 		}
 
@@ -701,7 +791,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		this.turn.admit(toolCalls);
 		this.conversation.push(...structuredClone(conversationForReuse([this.turn.getMessage()])));
 		if (this.sessionId) {
-			parkAntigravityProcess(this);
+			parkAntigravityProcess(this, this.persistSession);
 		} else {
 			// No trusted sessionId scope: return the tool batch, then cold-start with replay.
 			void this.kill();
@@ -721,6 +811,8 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 	}
 
 	kill(): Promise<void> {
+		this.persistSession = false;
+		this.preserveRunDir = false;
 		if (this.stopping && this.cleanupPromise) return this.cleanupPromise;
 		this.stopping = true;
 		unparkAntigravityProcess(this);
@@ -767,7 +859,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				}
 			}
 		}
-		if (this.runDir) {
+		if (this.runDir && !this.preserveRunDir) {
 			const dir = this.runDir;
 			this.runDir = null;
 			try {
@@ -790,12 +882,13 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		if (signal?.aborted) this.onAbort();
 	}
 
-	private cleanup(forceGrace = false): Promise<void> {
+	private cleanup(forceGrace = false, keepRegistered = false): Promise<void> {
 		if (this.cleanupPromise) return this.cleanupPromise;
 		this.stopping = true;
 		unparkAntigravityProcess(this);
-		unregisterActiveAntigravityProcess(this);
-		this.cleanupPromise = this.cleanupResources(forceGrace);
+		this.cleanupPromise = this.cleanupResources(forceGrace).finally(() => {
+			if (!keepRegistered) unregisterActiveAntigravityProcess(this);
+		});
 		return this.cleanupPromise;
 	}
 
@@ -824,9 +917,15 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		}
 		await Promise.allSettled(tasks);
 		if (this.runDir) {
+			// The bridge credentials expire with this worker; a resumed worker gets a new profile.
+			try { fs.rmSync(path.join(this.runDir, "gemini"), { recursive: true, force: true }); }
+			catch (error) { console.warn("Could not remove Antigravity process profile:", error); }
+		}
+		if (this.runDir && !this.preserveRunDir) {
 			const dir = this.runDir;
 			this.runDir = null;
-			fs.rmSync(dir, { recursive: true, force: true });
+			try { fs.rmSync(dir, { recursive: true, force: true }); }
+			catch (error) { console.warn("Could not remove Antigravity scratch directory:", error); }
 		}
 	}
 }
@@ -843,35 +942,71 @@ export interface AntigravityStreamDeps {
 	cancelGraceMs?: number;
 }
 
+type AntigravityStream = StreamFunction<Api, SimpleStreamOptions> & {
+	promptBytes(model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): number;
+};
+
+function conversationSession(options: SimpleStreamOptions | undefined): boolean {
+	return !!options?.sessionId && options.metadata?.lhConversation === true && !options.disableContinuation;
+}
+
+function compatibleCheckpoint(profileDir: string, configuration: unknown, context: TranscriptContext, options?: SimpleStreamOptions, allowEmpty = false): AntigravityCheckpoint | null {
+	if (!conversationSession(options)) return null;
+	const checkpoint = readAntigravityCheckpoint(profileDir, options!.sessionId!);
+	if (!checkpoint || checkpoint.configurationHash !== antigravityStateHash(configuration)) return null;
+	const conversation = conversationForReuse(context.messages);
+	if (conversation.length < checkpoint.prefixLength ||
+		antigravityStateHash(conversation.slice(0, checkpoint.prefixLength)) !== checkpoint.prefixHash) return null;
+	// A clean end_turn has no pending tools. Only new user input can extend it.
+	const suffix = context.messages.filter((m) => m.role !== "system").slice(checkpoint.prefixLength);
+	return (allowEmpty || suffix.length > 0) && suffix.every((m) => m.role === "user") ? checkpoint : null;
+}
+
 export function createAntigravityStream(
 	deps: AntigravityStreamDeps = {},
-): StreamFunction<Api, SimpleStreamOptions> {
+): AntigravityStream {
 	const owner = Symbol("antigravity stream owner");
 	const platform = deps.platform ?? process.platform;
 	const cancelGraceMs = deps.cancelGraceMs ?? ANTIGRAVITY_CANCEL_GRACE_MS;
 
-	return (model, context, options) => {
+	const resolveEnvironment = (readOnly = false) => {
+		const baseEnv = deps.env ?? process.env;
+		const binPath = deps.binaryPath?.();
+		const runtime = deps.resolveRuntime ? deps.resolveRuntime(binPath)
+			: resolveAntigravityRuntimeSync({ binaryPath: binPath, env: baseEnv, platform });
+		const profileDir = deps.ensureProfile ? deps.ensureProfile()
+			: readOnly || !runtime ? resolveAntigravityProfileDir({ env: baseEnv }) : ensureAntigravityProfile({ env: baseEnv, platform });
+		return { baseEnv, runtime, profileDir };
+	};
+	const findMatchingParked = (context: TranscriptContext, options?: SimpleStreamOptions) => {
+		const assistantIndex = context.messages.findLastIndex((m) => m.role === "assistant");
+		const assistant = context.messages[assistantIndex];
+		if (assistant?.role !== "assistant") return null;
+		const ids = assistant.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []));
+		const existing = findParkedAntigravityProcess(ids, owner, options?.sessionId);
+		return existing instanceof AcpSessionProcess ? { existing, assistantIndex } : null;
+	};
+	const warmResults = (context: TranscriptContext, options: SimpleStreamOptions | undefined, configuration: unknown) => {
+		const match = findMatchingParked(context, options);
+		if (!match) return null;
+		const trailing = context.messages.slice(match.assistantIndex + 1);
+		const results = trailing.filter((m): m is ToolResultMessage => m.role === "toolResult");
+		return trailing.length === results.length && match.existing.canContinue(owner, options?.sessionId, configuration, context.messages, results)
+			? { existing: match.existing, results } : null;
+	};
+	const streamFn: StreamFunction<Api, SimpleStreamOptions> = (model, context, options) => {
 		const stream = createAssistantMessageEventStream();
 		const turn = new AcpTurn(stream, model, platform);
 
-		const findMatchingParked = () => {
-			const assistantIndex = context.messages.findLastIndex((m) => m.role === "assistant");
-			const assistant = context.messages[assistantIndex];
-			if (assistant?.role !== "assistant") return null;
-			const ids = assistant.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []));
-			const existing = findParkedAntigravityProcess(ids, owner, options?.sessionId);
-			return existing instanceof AcpSessionProcess ? { existing, assistantIndex } : null;
-		};
-
 		if (options?.signal?.aborted) {
-			const match = findMatchingParked();
+			const match = findMatchingParked(context, options);
 			if (match) void match.existing.kill();
 			turn.fail(ABORT_MESSAGE, "aborted");
 			return stream;
 		}
 
 		if (deps.isEnabled && !deps.isEnabled()) {
-			const match = findMatchingParked();
+			const match = findMatchingParked(context, options);
 			if (match) void match.existing.kill();
 			turn.fail("Antigravity is disabled. Enable it in Settings → Providers.", "error");
 			return stream;
@@ -880,40 +1015,29 @@ export function createAntigravityStream(
 		const baseEnv = deps.env ?? process.env;
 		const signedIn = deps.isSignedIn ? deps.isSignedIn() : isAntigravityProfileSignedIn({ env: baseEnv });
 		if (!signedIn) {
-			const match = findMatchingParked();
+			const match = findMatchingParked(context, options);
 			if (match) void match.existing.kill();
 			turn.fail("Antigravity is not signed in. Sign in with Google in Settings → Providers.", "error");
 			return stream;
 		}
 
-		const binPath = deps.binaryPath?.();
-		const runtime = deps.resolveRuntime
-			? deps.resolveRuntime(binPath)
-			: resolveAntigravityRuntimeSync({ binaryPath: binPath, env: baseEnv, platform });
+		const { runtime, profileDir } = resolveEnvironment();
 		if (!runtime) {
-			const match = findMatchingParked();
+			const match = findMatchingParked(context, options);
 			if (match) void match.existing.kill();
 			turn.fail("Antigravity runtime could not be found. Install or configure it in Settings → Providers.", "error");
 			return stream;
 		}
 
-		const profileDir = deps.ensureProfile
-			? deps.ensureProfile()
-			: ensureAntigravityProfile({ env: baseEnv, platform });
-
 		const configuration = configurationForReuse(model, context, options?.reasoning, runtime, profileDir);
 
 		// Check if a parked ACP process is waiting on LearnHarness tool execution.
-		const match = findMatchingParked();
+		const match = findMatchingParked(context, options);
 		if (match) {
 			if (match.existing.consumeFailure(owner, turn)) return stream;
-			const trailing = context.messages.slice(match.assistantIndex + 1);
-			const results = trailing.filter((m): m is ToolResultMessage => m.role === "toolResult");
-			if (
-				trailing.length === results.length &&
-				match.existing.canContinue(owner, options?.sessionId, configuration, context.messages, results)
-			) {
-				match.existing.continueTurn(turn, context.messages, results, options?.signal);
+			const warm = warmResults(context, options, configuration);
+			if (warm) {
+				warm.existing.continueTurn(turn, context.messages, warm.results, options?.signal);
 				return stream;
 			}
 			void match.existing.kill();
@@ -938,14 +1062,27 @@ export function createAntigravityStream(
 				profileDir,
 				baseEnv,
 				spawnProcess: deps.spawnProcess,
+				checkpoint: compatibleCheckpoint(profileDir, configuration, context, options),
+				persistSession: conversationSession(options),
 			})
 			.catch((error: unknown) => {
 				const msg = error instanceof Error ? error.message : String(error);
-				turn.fail(formatAntigravityError(msg, "", platform), options?.signal?.aborted ? "aborted" : "error");
+				proc.fail(formatAntigravityError(msg, "", platform));
 			});
 
 		return stream;
 	};
+	return Object.assign(streamFn, {
+		promptBytes(model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): number {
+			const { runtime, profileDir } = resolveEnvironment(true);
+			const configuration = configurationForReuse(model, context, options?.reasoning, runtime ?? undefined, profileDir);
+			if (warmResults(context, options, configuration)) return 0;
+			const checkpoint = runtime ? compatibleCheckpoint(profileDir, configuration, context, options, true) : null;
+			return antigravityPromptBytes(toAntigravityPromptBlocks(checkpoint
+				? context.messages.filter((m) => m.role !== "system").slice(checkpoint.prefixLength)
+				: context.messages));
+		},
+	});
 }
 
 export const streamAntigravity = createAntigravityStream();

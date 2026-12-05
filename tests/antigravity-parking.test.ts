@@ -6,6 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { Type } from "typebox";
 import {
 	type AssistantMessageEvent,
@@ -65,9 +66,9 @@ function fakeRuntime(version = "1.5.2"): ResolvedAntigravityRuntime {
 	return {
 		source: "managed",
 		kind: "acp-server",
-		executablePath: FAKE_ACP,
+		executablePath: process.execPath,
 		harnessPath: "/tmp/localharness_external",
-		args: [],
+		args: [FAKE_ACP],
 		version,
 	};
 }
@@ -168,6 +169,7 @@ function readPromptHistory(profileDir: string): Array<{
 
 function getToolCalls(events: AssistantMessageEvent[]) {
 	const done = events.at(-1);
+	if (done?.type === "error") assert.fail(done.error.errorMessage ?? done.reason);
 	assert.ok(done?.type === "done" && done.reason === "toolUse", `expected done(toolUse), got ${done?.type}`);
 	return done.message.content.filter((block) => block.type === "toolCall");
 }
@@ -572,6 +574,82 @@ test("10-minute idle timeout kills orphaned parked process and subsequent tool r
 	assert.match(getFinalText(events2), /^Replayed \d+ blocks$/);
 });
 
+test("continued conversations deliver a late learner answer to the same parked process", async (t) => {
+	const prevTimeout = antigravityIdleTimeoutMs.current;
+	const localIdleTimeoutMs = 45;
+	antigravityIdleTimeoutMs.current = localIdleTimeoutMs;
+	t.after(() => {
+		antigravityIdleTimeoutMs.current = prevTimeout;
+	});
+
+	const root = makeTempRoot(t);
+	const { authFile, profileDir } = makeSignedInProfile(root);
+	const spawns: SpawnRecord[] = [];
+	const streamFn = createAntigravityStream({
+		isEnabled: () => true,
+		isSignedIn: () => true,
+		resolveRuntime: () => ({ ...fakeRuntime(), kind: "cli", args: [FAKE_ACP, "acp"] }),
+		ensureProfile: () => profileDir,
+		spawnProcess: spySpawner(spawns, t),
+		env: {
+			...process.env,
+			LH_AUTH_FILE: authFile,
+			FAKE_ACP_RESUME: "1",
+			FAKE_ACP_STREAM_MODE: "mcp-tool",
+			FAKE_ACP_TOOL_NAME: "ask_user_question",
+		},
+	});
+	const options = { sessionId: "continued-idle-test", metadata: { lhConversation: true } };
+	const tools = [ASK_USER_QUESTION_TOOL];
+	const user: Message = { role: "user", content: "Pause and wait", timestamp: 1 };
+	const first = await collectEvents(streamFn(testModel(), normalizeContext({ messages: [user], tools }), options));
+	const call = getToolCalls(first)[0]!;
+	assert.equal(getParkedAntigravityProcessCount(), 1);
+	await sleep(localIdleTimeoutMs * 2);
+	assert.equal(getParkedAntigravityProcessCount(), 1);
+	assert.equal(spawns[0]!.child.exitCode, null);
+	assert.equal(spawns[0]!.child.signalCode, null);
+
+	const answer: ToolResultMessage = {
+		role: "toolResult",
+		toolCallId: call.id,
+		toolName: call.name,
+		content: [{ type: "text", text: "Late answer" }],
+		isError: false,
+		timestamp: 2,
+	};
+	const assistant = (first.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>).message;
+	const second = await collectEvents(
+		streamFn(testModel(), normalizeContext({ messages: [user, assistant, answer], tools }), options),
+	);
+	assert.equal(getFinalText(second), "Tool returned: Late answer");
+	assert.equal(spawns.length, 1);
+	assert.equal(getParkedAntigravityProcessCount(), 0);
+});
+
+test("replacing a conversation without the pending tool IDs releases the old worker", async (t) => {
+	const root = makeTempRoot(t);
+	const { profileDir } = makeSignedInProfile(root);
+	const spawns: SpawnRecord[] = [];
+	const stream = createAntigravityStream({
+		isEnabled: () => true, isSignedIn: () => true,
+		resolveRuntime: () => fakeRuntime(), ensureProfile: () => profileDir,
+		spawnProcess: spySpawner(spawns, t),
+		env: { ...process.env, FAKE_ACP_RESUME: "1", FAKE_ACP_STREAM_MODE: "mcp-tool", FAKE_ACP_TOOL_NAME: "ask_user_question" },
+	});
+	const options = { sessionId: "replaced-question", metadata: { lhConversation: true } };
+	const context = (content: string) => normalizeContext({
+		messages: [{ role: "user", content, timestamp: 1 }], tools: [ASK_USER_QUESTION_TOOL],
+	});
+	await collectEvents(stream(testModel(), context("Original question"), options));
+	await collectEvents(stream(testModel(), context("Replaced transcript"), options));
+	await waitForExit(spawns[0]!.child);
+	await waitForDirRemoved(spawns[0]!.runDir);
+	assert.equal(spawns.length, 2);
+	assert.equal(getParkedAntigravityProcessCount(), 1);
+	assert.equal(spawns[1]!.child.exitCode, null);
+});
+
 test("abort during active turn sends cancel, closes stdin cleanly first, skips SIGTERM, escalates to SIGKILL, and removes temp runDir", async (t) => {
 	const root = makeTempRoot(t);
 	const { authFile, profileDir } = makeSignedInProfile(root);
@@ -847,8 +925,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { Type } from "typebox";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
-import { toPiAntigravityModel } from ${JSON.stringify(path.resolve("src/agent/antigravity/provider.ts"))};
-import { createAntigravityStream } from ${JSON.stringify(path.resolve("src/agent/antigravity/stream.ts"))};
+import { toPiAntigravityModel } from ${JSON.stringify(pathToFileURL(path.resolve("src/agent/antigravity/provider.ts")).href)};
+import { createAntigravityStream } from ${JSON.stringify(pathToFileURL(path.resolve("src/agent/antigravity/stream.ts")).href)};
 
 let grandchildPid = 0;
 let runDir = "";
@@ -858,9 +936,9 @@ const streamFn = createAntigravityStream({
 	resolveRuntime: () => ({
 		source: "managed",
 		kind: "acp-server",
-		executablePath: ${JSON.stringify(FAKE_ACP)},
+		executablePath: process.execPath,
 		harnessPath: "/tmp/localharness_external",
-		args: [],
+		args: [${JSON.stringify(FAKE_ACP)}],
 		version: "1.5.2",
 	}),
 	ensureProfile: () => ${JSON.stringify(profileDir)},
@@ -896,13 +974,14 @@ const stream = streamFn(model, normalizeContext({ messages: [{ role: "user", con
 for await (const _ev of stream) {}
 
 fs.writeFileSync(${JSON.stringify(stateFile)}, JSON.stringify({ grandchildPid, runDir }));
+if (process.platform === "win32") process.once("message", () => process.emit("SIGTERM", "SIGTERM"));
 setInterval(() => {}, 1000);
 `;
 
 	const driver = spawn(process.execPath, ["--input-type=module", "--import", "tsx", "-e", script], {
 		cwd: process.cwd(),
 		env: process.env,
-		stdio: ["ignore", "pipe", "pipe"],
+		stdio: ["ignore", "pipe", "pipe", "ipc"],
 	});
 	let driverStderr = "";
 	driver.stderr?.on("data", (chunk: Buffer) => {
@@ -927,7 +1006,10 @@ setInterval(() => {}, 1000);
 	assert.ok(grandchildPid > 0);
 	assert.ok(fs.existsSync(runDir));
 
-	driver.kill("SIGTERM");
+	// Windows terminates a process directly for child.kill("SIGTERM").
+	// Emit the equivalent Node signal event in the driver to exercise its cleanup hook.
+	if (process.platform === "win32") driver.send("SIGTERM");
+	else driver.kill("SIGTERM");
 	await waitForExit(driver, 5_000);
 
 	// Give the OS a brief moment to reap the grandchild after EOF/SIGKILL.

@@ -28,6 +28,7 @@ import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
 import { wrapEmptyResponseGuard } from "./empty-response-guard.ts";
+import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 
 /**
  * The two teaching-side agents (docs/archive/probe-teach-split.md): the PROBER and
@@ -61,7 +62,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
+	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", "show_image", sendToUserTool.name,
 ] as const);
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
@@ -202,6 +203,13 @@ function makeQuestionStopper(kind: AgentKind) {
 	};
 }
 
+/** Shared by request construction and the Antigravity byte preflight. */
+export function conversationInstructions(kind: AgentKind, model: { provider: string; id: string }, switches?: Record<string, boolean>, instructions: readonly string[] = [], toolsOverridden = false): string {
+	const composed = switches ? composeInstructions(kind, switches) : composedInstructions[kind]!;
+	const builtin = narrationGuardApplies(kind, model, toolsOverridden) ? `${composed}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composed;
+	return [builtin, ...instructions].join("\n\n---\n\n");
+}
+
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
 	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }) {
 	// Practice never reaches the role fallback (the handler ALWAYS injects
@@ -212,10 +220,6 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const stopper = makeQuestionStopper(kind);
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
-	const composedPrompt = opts.promptSwitches
-		? composeInstructions(kind, opts.promptSwitches)
-		: composedInstructions[kind]!;
-	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const builtinTools = [
@@ -234,9 +238,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const problemTools = kind === "practice" && practice && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	const systemPrompt = contributions?.instructions.length
-		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
-		: builtinPrompt;
+	const systemPrompt = conversationInstructions(kind, engine.model, opts.promptSwitches, contributions?.instructions, opts.tools !== undefined);
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).
@@ -252,7 +254,11 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: wrapEmptyResponseGuard(engine.streamFn, {
+		streamFn: wrapEmptyResponseGuard(engine.model.provider === ANTIGRAVITY_PROVIDER
+			? (model, context, options) => engine.streamFn(model, context, {
+				...options, metadata: { ...options?.metadata, lhConversation: true },
+			})
+			: engine.streamFn, {
 			allowRetry: opts.requestCycle ? () => false : undefined,
 		}),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),

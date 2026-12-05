@@ -33,6 +33,13 @@ import {
 	resolveAntigravityProfileDir,
 	verifyBrowserWrapper,
 } from "../src/agent/antigravity/profile.ts";
+import {
+	antigravityStateHash,
+	createAntigravitySessionRunDir,
+	readAntigravityCheckpoint,
+	writeAntigravityCheckpoint,
+	type AntigravityCheckpoint,
+} from "../src/agent/antigravity/session-cache.ts";
 import { isSensitivePath, resolveSourcePath } from "../src/agent/tools/fs-shared.ts";
 import { authEnvRecord } from "../src/core/auth-env.ts";
 import type { AntigravityStatus } from "../src/core/contracts/antigravity.ts";
@@ -598,6 +605,43 @@ test("Secret boundaries: .gitignore, next.config.ts, and scripts/build-server.mj
 
 	const runtimeProfileToken = path.join(path.dirname(AUTH_FILE), "antigravity-profile", "antigravity-acp", "acp_token.json");
 	assert.throws(() => resolveSourcePath(runtimeProfileToken), /Access denied/);
+});
+
+test("account auth transitions discard the native resume pointer while keeping its workspace", async (t) => {
+	const root = makeTempRoot("ag-auth-");
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const profileDir = path.join(root, "p");
+	const chatId = "synthetic-chat";
+	const runDir = createAntigravitySessionRunDir(profileDir, chatId);
+	const checkpoint: AntigravityCheckpoint = {
+		schema: 1,
+		acpSessionId: "synthetic-acp-session",
+		configurationHash: antigravityStateHash({}),
+		prefixHash: antigravityStateHash(["synthetic conversation"]),
+		prefixLength: 1,
+		runDir,
+	};
+	let pointerAtBrowserStart: AntigravityCheckpoint | null | undefined;
+	const manager = createAntigravityAuthManager({
+		ensureProfile: () => profileDir,
+		isSignedIn: () => false,
+		clearTokenFile: () => false,
+		clearModelsCache: () => false,
+		createBrowserWrapper: () => {
+			pointerAtBrowserStart = readAntigravityCheckpoint(profileDir, chatId);
+			throw new Error("Synthetic stop before OAuth");
+		},
+	});
+	writeAntigravityCheckpoint(profileDir, chatId, checkpoint);
+	await manager.logout(null);
+	assert.equal(readAntigravityCheckpoint(profileDir, chatId), null);
+	writeAntigravityCheckpoint(profileDir, chatId, checkpoint);
+	const auth = await manager.startAuth(fakeRuntime());
+	assert.equal(auth.phase, "failed");
+	assert.match(auth.error ?? "", /Synthetic stop before OAuth/);
+	assert.equal(pointerAtBrowserStart, null);
+	assert.equal(readAntigravityCheckpoint(profileDir, chatId), null);
+	assert.ok(fs.existsSync(runDir));
 });
 
 test("logout clears local token, models.json, and state even when ACP logout fails, and external token deletion updates signedIn", async () => {

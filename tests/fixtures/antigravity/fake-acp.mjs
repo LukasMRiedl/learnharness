@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
@@ -9,6 +10,7 @@ const mode = process.env.FAKE_ACP_MODE ?? "ok";
 const authMode = process.env.FAKE_ACP_AUTH_MODE ?? "browser-and-stderr";
 const logoutMode = process.env.FAKE_ACP_LOGOUT_MODE ?? "ok";
 const streamMode = process.env.FAKE_ACP_STREAM_MODE ?? "text";
+const resumeMode = process.env.FAKE_ACP_RESUME;
 const recordEvents = process.env.FAKE_ACP_RECORD_EVENTS === "1";
 const ignoreEof = process.env.FAKE_ACP_IGNORE_EOF === "1";
 const trapSigterm = process.env.FAKE_ACP_TRAP_SIGTERM === "1";
@@ -323,7 +325,7 @@ rl.on("line", (line) => {
 				protocolVersion: 1,
 				agentCapabilities: {
 					loadSession: true,
-					sessionCapabilities: { resume: {} },
+					sessionCapabilities: resumeMode === "unsupported" ? {} : { resume: {} },
 					auth: { logout: {} },
 				},
 				authMethods: [{ id: "oauth-personal", name: "Log in with Google" }],
@@ -461,13 +463,40 @@ rl.on("line", (line) => {
 
 	if (msg.method === "session/new" || msg.method === "session/load" || msg.method === "session/resume") {
 		const isNew = msg.method === "session/new";
-		const sessionId = isNew ? `sess-${sessions.size + 1}` : (msg.params?.sessionId ?? `sess-${sessions.size + 1}`);
-		const models = getFixtureModels();
+		const persistent = resumeMode === "1" || resumeMode === "reject";
+		const nextId = persistent ? randomUUID() : `sess-${sessions.size + 1}`;
+		const sessionId = isNew ? nextId : (msg.params?.sessionId ?? nextId);
 		const cwd = msg.params?.cwd ?? process.cwd();
+		if (resumeMode) {
+			appendArtifactLine("session-history.jsonl", { method: msg.method, sessionId, cwd });
+		}
+		if (persistent) {
+			const directory = path.join(effectiveAppDataDir(), "fake-persistent-sessions");
+			const marker = /^[\da-f-]+$/.test(sessionId) ? path.join(directory, sessionId) : null;
+			if (isNew) {
+				fs.mkdirSync(directory, { recursive: true });
+				fs.writeFileSync(marker, "");
+			} else if (resumeMode === "reject" || !marker || !fs.existsSync(marker)) {
+				writeOut({ jsonrpc: "2.0", id: msg.id, error: { code: -32004, message: `Unknown session: ${sessionId}` } });
+				return;
+			}
+		}
+		const models = getFixtureModels();
+		const configuredServers = [];
+		if (hasAcpSubcommand && cliGeminiDir) {
+			const configFile = path.join(cliGeminiDir, "config", "mcp_config.json");
+			if (fs.existsSync(configFile)) {
+				const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+				for (const [name, server] of Object.entries(config.mcpServers ?? {})) {
+					configuredServers.push({ type: "http", name, url: server.serverUrl,
+						headers: Object.entries(server.headers ?? {}).map(([name, value]) => ({ name, value })) });
+				}
+			}
+		}
 		const session = {
 			sessionId,
 			cwd,
-			mcpServers: Array.isArray(msg.params?.mcpServers) ? msg.params.mcpServers : [],
+			mcpServers: [...configuredServers, ...(Array.isArray(msg.params?.mcpServers) ? msg.params.mcpServers : [])],
 			_meta: msg.params?._meta ?? null,
 			models,
 			currentModel: models[0]?.value ?? "",
@@ -825,6 +854,15 @@ rl.on("line", (line) => {
 					id: msg.id,
 					result: { stopReason: "refusal" },
 				});
+				return;
+			}
+
+			if (streamMode === "incomplete") {
+				emitSessionUpdate(sessionId, {
+					sessionUpdate: "agent_message_chunk",
+					content: { type: "text", text: "An incomplete answer." },
+				});
+				writeOut({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "max_tokens" } });
 				return;
 			}
 

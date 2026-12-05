@@ -8,9 +8,7 @@ export interface LiveAntigravityProcess {
 	forceCleanupSync(): void;
 }
 
-/** Parked ACP processes stay alive up to 10 minutes idle as an orphan-reap
- *  ceiling (agy 1.5.12 typically cancels held MCP calls around ~180s and hands
- *  off to cold-replay). */
+/** Idle ceiling for ACP processes parked without conversation continuation. */
 export const LIVE_PROCESS_IDLE_TIMEOUT_MS = ANTIGRAVITY_PARK_IDLE_TIMEOUT_MS;
 
 /** Test seam (mirrors src/agent/claude-code/live-processes.ts). */
@@ -33,8 +31,8 @@ function activeRegistry(): Set<LiveAntigravityProcess> {
 	return g[ACTIVE_KEY];
 }
 
-function parkedRegistry(): Map<LiveAntigravityProcess, NodeJS.Timeout> {
-	const g = globalThis as Record<symbol, Map<LiveAntigravityProcess, NodeJS.Timeout> | undefined>;
+function parkedRegistry(): Map<LiveAntigravityProcess, NodeJS.Timeout | null> {
+	const g = globalThis as Record<symbol, Map<LiveAntigravityProcess, NodeJS.Timeout | null> | undefined>;
 	if (!g[PARKED_KEY]) g[PARKED_KEY] = new Map();
 	return g[PARKED_KEY];
 }
@@ -104,13 +102,13 @@ export function unregisterActiveAntigravityProcess(proc: LiveAntigravityProcess)
 	syncShutdownHooks();
 }
 
-export function parkAntigravityProcess(proc: LiveAntigravityProcess): void {
+export function parkAntigravityProcess(proc: LiveAntigravityProcess, keepAlive = false): void {
 	unparkAntigravityProcess(proc);
-	const timer = setTimeout(() => {
+	const timer = keepAlive ? null : setTimeout(() => {
 		unparkAntigravityProcess(proc);
 		void proc.kill();
 	}, antigravityIdleTimeoutMs.current);
-	timer.unref();
+	timer?.unref();
 	parkedRegistry().set(proc, timer);
 	syncShutdownHooks();
 }
@@ -118,10 +116,8 @@ export function parkAntigravityProcess(proc: LiveAntigravityProcess): void {
 export function unparkAntigravityProcess(proc: LiveAntigravityProcess): void {
 	const parked = parkedRegistry();
 	const timer = parked.get(proc);
-	if (timer !== undefined) {
-		clearTimeout(timer);
-		parked.delete(proc);
-	}
+	if (timer) clearTimeout(timer);
+	parked.delete(proc);
 	syncShutdownHooks();
 }
 

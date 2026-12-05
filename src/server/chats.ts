@@ -1,6 +1,7 @@
 import { deleteCheatSheet } from "./cheatsheets.ts";
 import { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
+import { releaseParkedAntigravitySession } from "../agent/antigravity/live-processes.ts";
 import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
 import { titleFromPrompt } from "../core/contracts.ts";
@@ -176,6 +177,7 @@ function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatD
 function finishChatRecordDeletion(chatId: string): number {
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
 	if (stores.chatStore.deleteChat(chatId)) {
+		void releaseParkedAntigravitySession(chatId);
 		deleteCheatSheet(chatId); // owner, 2026-11-26: a session's cheat sheet goes with it
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);
