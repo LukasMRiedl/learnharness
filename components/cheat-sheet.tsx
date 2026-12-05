@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Download, NotebookPen } from "lucide-react";
+import { useStickToBottom } from "use-stick-to-bottom";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { SessionViewOverlay } from "@/components/session-view-overlay";
 import { Button } from "@/components/ui/button";
@@ -106,9 +107,10 @@ export function CheatSheet({ chatId, title, onClose }: { chatId: string; title: 
 
 	// Switching Edit/view keeps your place: the same relative position in the
 	// sheet, since the rendered and plain heights differ.
-	const scrollRef = useRef<HTMLDivElement>(null);
+	const { scrollRef, contentRef, stopScroll } = useStickToBottom({ initial: "instant", resize: "instant" });
 	const place = useRef<number | null>(null);
 	const keepPlace = () => {
+		stopScroll();
 		const el = scrollRef.current;
 		if (!el) return;
 		const room = el.scrollHeight - el.clientHeight;
@@ -144,7 +146,7 @@ export function CheatSheet({ chatId, title, onClose }: { chatId: string; title: 
 	</>}>
 		{(error || notice) && <p role={error ? "alert" : "status"} className={`lh-transcript-column mx-auto w-full px-6 pt-3 text-xs ${error ? "text-destructive" : "text-muted-foreground"}`}>{error || notice}</p>}
 		<div ref={scrollRef} data-cheat-sheet-scroll="" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-			<div className="px-1 py-2">
+			<div ref={contentRef} className="px-1 py-2">
 				{markdown === null ? (!error && <p className="text-sm text-muted-foreground">Opening…</p>)
 					: editing ? <MarkdownSource value={markdown} onChange={edit} />
 					: markdown.trim() ? <div data-testid="cheat-sheet-view"><MessageResponse>{markdown}</MessageResponse></div>
