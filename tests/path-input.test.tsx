@@ -67,6 +67,10 @@ test("BR/block fallback never reads visual labels or normalizes ordinary spaces"
 	assert.equal(readPathInput(root), "");
 	root.innerHTML = "a<br>b";
 	assert.equal(readPathInput(root), "a\nb");
+	root.replaceChildren(root.ownerDocument.createElement("br"), root.ownerDocument.createTextNode(" "));
+	assert.equal(readPathInput(root), "\n ");
+	root.innerHTML = "<br><br>";
+	assert.equal(readPathInput(root), "\n\n");
 });
 
 test("trailing newline caret placeholder is presentation-only and logical end maps before it", () => {
@@ -281,6 +285,31 @@ test("slash listbox stays anchored to the focused editor and consumes arrows, co
 	assert.equal(f.keys, 1, "a separate Enter press uses the editor normally");
 	await f.event("keydown", { key: "z", ctrlKey: true });
 	assert.equal(f.value, " \t/hint ", "the same editor history can restore the consumed query");
+});
+
+test("the slash list reopens after Backspace leaves a browser placeholder beside empty text", async () => {
+	const f = await fixture("", false, undefined, undefined, testCommands([]));
+	const slash = f.doc.createTextNode("/");
+	await f.event("beforeinput", { inputType: "insertText" });
+	f.root.prepend(slash);
+	f.select(1);
+	await f.event("input", { inputType: "insertText" });
+	assert.ok(f.doc.querySelector('[role="listbox"]'));
+
+	await f.event("beforeinput", { inputType: "deleteContentBackward" });
+	slash.replaceWith(f.doc.createElement("br"));
+	f.select(0);
+	await f.event("input", { inputType: "deleteContentBackward" });
+	assert.equal(f.value, "");
+	assert.equal(f.root.dataset.empty, "true");
+	assert.equal(f.doc.querySelector('[role="listbox"]'), null);
+
+	await f.nativeText("/");
+	assert.ok(f.doc.querySelector('[role="listbox"]'));
+	await f.event("keydown", { key: "Enter", shiftKey: true });
+	await f.event("beforeinput", { inputType: "insertLineBreak" });
+	assert.equal(f.value, "/\n");
+	assert.equal(f.doc.querySelector('[role="listbox"]'), null);
 });
 
 test("slash keys take precedence over capture-time plugin and panel actions only while eligible", async () => {
