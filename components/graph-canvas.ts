@@ -152,6 +152,13 @@ export interface CanvasData {
 	fontFamily: string;
 }
 
+/** A user camera's translation in CSS pixels relative to the canvas center. */
+export interface GraphCamera {
+	k: number;
+	x: number;
+	y: number;
+}
+
 export interface RendererCallbacks {
 	/** A node was clicked (screen position included for card anchoring). */
 	onSelect: (nodeId: string, screenPos: Pt) => void;
@@ -161,9 +168,9 @@ export interface RendererCallbacks {
 	onContext: (nodeId: string | null, screenPos: Pt) => void;
 	/** The empty stage was clicked. */
 	onStageClick: () => void;
-	/** Any camera move (pan/zoom) — the caller dismisses anchored UI and
-	 *  persists the camera (view state). */
-	onCameraMove: (transform: { k: number; x: number; y: number }) => void;
+	/** Dismiss anchored UI on every move. Only user input yields a camera
+	 *  to persist. */
+	onCameraMove: (camera: GraphCamera | null) => void;
 	/** The live sim settled after a drag: commit the new rest state
 	 *  (the caller PUTs it to the positions ledger). */
 	onCommit: (positions: Record<string, Position>) => void;
@@ -591,9 +598,9 @@ export class GraphCanvasRenderer {
 	private transform: ZoomTransform = zoomIdentity;
 	/** Set once the first fit happens; the camera then survives setData. */
 	private hasFit = false;
-	/** Last-synced CSS size — the resize anchor computes the world point
-	 *  under the PRE-resize viewport center from these (ResizeObserver
-	 *  callbacks already see the NEW size in clientWidth/Height). */
+	private customCamera: GraphCamera | null;
+	private applyingViewportCamera = false;
+	/** Last-synced CSS size of the canvas in the content pane. */
 	private viewW = 0;
 	private viewH = 0;
 	/** The k that frames the whole graph — the label-gate's "1×". */
@@ -680,17 +687,14 @@ export class GraphCanvasRenderer {
 	constructor(
 		canvas: HTMLCanvasElement,
 		callbacks: RendererCallbacks,
-		/** The caller's persisted camera (view state — localStorage): when
-		 *  present it REPLACES the first-open fit; the graph opens exactly
-		 *  where the user left it (2026-09-15: a default zoom exists only
-		 *  on first open, ever). Invalid shapes fall back to fit. */
-		initialCamera?: { k: number; x: number; y: number } | null,
+		initialCamera: GraphCamera | null = null,
 	) {
 		this.canvas = canvas;
 		const ctx = canvas.getContext("2d");
 		if (!ctx) throw new Error("2d context unavailable");
 		this.ctx = ctx;
 		this.callbacks = callbacks;
+		this.customCamera = initialCamera;
 
 		// d3-zoom owns pan / wheel zoom-to-cursor / touch pinch; every
 		// transform change just marks dirty (draws happen in OUR loop).
@@ -699,8 +703,16 @@ export class GraphCanvasRenderer {
 			.on("zoom", ({ transform }) => {
 				this.transform = transform;
 				this.markDirty();
-				// The transform doubles as the persistence payload (view state).
-				this.callbacks.onCameraMove(transform);
+				if (this.applyingViewportCamera) {
+					this.callbacks.onCameraMove(null);
+				} else {
+					this.customCamera = {
+						k: transform.k,
+						x: transform.x - this.viewW / 2,
+						y: transform.y - this.viewH / 2,
+					};
+					this.callbacks.onCameraMove(this.customCamera);
+				}
 			});
 		select(canvas)
 			.call(this.zoomBehavior)
@@ -720,45 +732,14 @@ export class GraphCanvasRenderer {
 		// never useful; the caller decides what (if anything) opens.
 		canvas.addEventListener("contextmenu", this.onContextMenu);
 
-		// The persisted camera: replace the default with wherever the user
-		// left the graph. Applied through the zoom behavior so d3's internal
-		// state and ours agree (the same path fit() uses); hasFit so neither
-		// the ResizeObserver nor setData re-fits over it.
-		if (
-			initialCamera &&
-			typeof initialCamera.k === "number" && Number.isFinite(initialCamera.k) && initialCamera.k > 0 &&
-			typeof initialCamera.x === "number" && Number.isFinite(initialCamera.x) &&
-			typeof initialCamera.y === "number" && Number.isFinite(initialCamera.y)
-		) {
-			this.hasFit = true;
-			select(canvas).call(
-				this.zoomBehavior.transform,
-				zoomIdentity.translate(initialCamera.x, initialCamera.y).scale(initialCamera.k),
-			);
-		}
-
+		this.syncSize();
+		if (initialCamera) this.updateViewportCamera();
 		this.resizeObserver = new ResizeObserver(() => {
-			// The world point under the pre-resize viewport center — the
-			// visual anchor the new transform must preserve. Capture it
-			// BEFORE syncSize (which updates viewW/H to the new size).
 			const prevW = this.viewW;
 			const prevH = this.viewH;
-			const { x: tx, y: ty, k } = this.transform;
-			const wx = (prevW / 2 - tx) / k;
-			const wy = (prevH / 2 - ty) / k;
 			this.syncSize();
-			if (!this.hasFit) this.fit(); // first real size → fit once
-			else {
-				this.refreshFitZoom(); // the gate's "1×" is viewport-bound
-				// Center-anchor (2026-09-17, owner): same world point under
-				// the NEW center. Applied through the zoom behavior like every
-				// camera move (d3 state, persistence, card-dismiss all agree).
-				if (prevW > 0 && prevH > 0 && this.viewW > 0 && this.viewH > 0) {
-					select(canvas).call(
-						this.zoomBehavior.transform,
-						zoomIdentity.translate(this.viewW / 2 - wx * k, this.viewH / 2 - wy * k).scale(k),
-					);
-				}
+			if (prevW !== this.viewW || prevH !== this.viewH) {
+				this.updateViewportCamera();
 			}
 			// Redraw SYNCHRONOUSLY: syncSize may have reallocated the backing
 			// store (which clears the canvas), and during live window resizes
@@ -767,7 +748,6 @@ export class GraphCanvasRenderer {
 			this.draw();
 		});
 		this.resizeObserver.observe(canvas);
-		this.syncSize();
 	}
 
 	// ── Public API ──
@@ -786,9 +766,7 @@ export class GraphCanvasRenderer {
 			if (n.y > maxY) maxY = n.y;
 		}
 		this.worldBBox = { minX, maxX, minY, maxY };
-		if (!this.hasFit && data.nodes.length > 0) this.fit();
-		// The camera may be user-restored (constructor initialCamera) — the
-		// gate's "1×" reference still needs the fresh bbox's fit zoom.
+		if (!this.customCamera && !this.hasFit && data.nodes.length > 0) this.updateViewportCamera();
 		else this.refreshFitZoom();
 		// Rebuild the live sim around the fresh nodes. New data means the
 		// server spoke (merge or refetch); any pending commit is moot and
@@ -889,21 +867,27 @@ export class GraphCanvasRenderer {
 		this.markDirty();
 	}
 
-	/** Frame the whole graph (padding included). Keeps the camera on later
-	 *  setData calls — call fit() only for an explicit re-frame (the
-	 *  first-ever open; afterwards the caller-persisted camera wins). */
-	fit(): void {
-		if (!this.data || this.data.nodes.length === 0 || !this.worldBBox) return;
-		const w = this.canvas.clientWidth;
-		const h = this.canvas.clientHeight;
-		if (w < 10 || h < 10) return; // layout not ready yet; the ResizeObserver retries
-		const t = fitTransform(this.worldBBox, w, h, 40);
-		this.kFit = t.k;
-		this.hasFit = true;
+	/** Refit the overview to the visible pane, or preserve the user's
+	 *  zoom and the world point under the pane center. */
+	private updateViewportCamera(): void {
+		const { viewW: w, viewH: h, customCamera } = this;
+		if (w < 10 || h < 10) return;
+		let t: GraphCamera;
+		if (customCamera) {
+			this.refreshFitZoom();
+			t = { k: customCamera.k, x: customCamera.x + w / 2, y: customCamera.y + h / 2 };
+		} else {
+			if (!this.worldBBox || !this.data?.nodes.length) return;
+			t = fitTransform(this.worldBBox, w, h, 40);
+			this.kFit = t.k;
+			this.hasFit = true;
+		}
+		this.applyingViewportCamera = true;
 		select(this.canvas).call(
 			this.zoomBehavior.transform,
 			zoomIdentity.translate(t.x, t.y).scale(t.k),
 		);
+		this.applyingViewportCamera = false;
 	}
 
 	/** Refresh the label-gate's "1×" reference from the current bbox +
