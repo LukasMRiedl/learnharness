@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { writeFileAtomicSync } from "../../store/atomic-write.ts";
+import { writeFileAtomicSync } from "../../fs/atomic-write.ts";
 import type { AcpMcpServer } from "./acp-client.ts";
 
 function ensureDirectory(directory: string): void {

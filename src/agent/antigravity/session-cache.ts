@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { writeFileAtomicSync } from "../../store/atomic-write.ts";
+import { writeFileAtomicSync } from "../../fs/atomic-write.ts";
 
 export interface AntigravityCheckpoint {
 	schema: 1;
