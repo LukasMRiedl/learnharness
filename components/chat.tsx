@@ -96,6 +96,7 @@ import { CitationCommentPopover } from "@/components/citation-comment-popover";
 import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
+import { SlashCommandsProvider, type SlashCommand } from "./slash-commands";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PracticeDock } from "@/components/practice-dock";
 import { PluginProblemDock, type PluginProblemDockProps } from "./plugin-problem-dock";
@@ -1215,18 +1216,22 @@ export function Chat({
 	};
 	// CHEAT SHEET (owner, 2026-11-26): "+" on an answer or "Add to cheat
 	// sheet" on a selection appends it to this session's sheet.
-	const [cheatNotice, setCheatNotice] = useState<{ text: string; error?: boolean } | null>(null);
-	const cheatNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const [sessionNotice, setSessionNotice] = useState<{ source: "cheat-sheet" | "compaction"; text: string; error?: boolean } | null>(null);
+	const sessionNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const showSessionNotice = useCallback((source: "cheat-sheet" | "compaction", text: string, error = false) => {
+		if (!submissionMounted.current) return;
+		if (sessionNoticeTimer.current) clearTimeout(sessionNoticeTimer.current);
+		setSessionNotice({ source, text, error });
+		sessionNoticeTimer.current = setTimeout(() => setSessionNotice(null), 4000);
+	}, []);
 	const addToCheatSheet = useCallback(async (markdown: string) => {
-		if (cheatNoticeTimer.current) clearTimeout(cheatNoticeTimer.current);
 		try {
 			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/cheatsheet`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ append: markdown }) });
 			if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Could not add it (${res.status})`);
-			setCheatNotice({ text: "Added to cheat sheet" });
-		} catch (err) { setCheatNotice({ text: (err as Error).message, error: true }); }
-		cheatNoticeTimer.current = setTimeout(() => setCheatNotice(null), 4000);
-	}, [chatId]);
-	useEffect(() => () => { if (cheatNoticeTimer.current) clearTimeout(cheatNoticeTimer.current); }, []);
+			showSessionNotice("cheat-sheet", "Added to cheat sheet");
+		} catch (err) { showSessionNotice("cheat-sheet", (err as Error).message, true); }
+	}, [chatId, showSessionNotice]);
+	useEffect(() => () => { if (sessionNoticeTimer.current) clearTimeout(sessionNoticeTimer.current); }, []);
 	const cheatAction = useMemo<SelectionAction>(() => ({
 		id: "cheat-sheet", label: "Add to cheat sheet", ariaLabel: "Add the selection to the cheat sheet", icon: NotebookPen,
 		visible: (capture) => !!capture.selector.text.trim(),
@@ -1276,7 +1281,10 @@ export function Chat({
 	// flips it; the send paths, canSend, and the docks gate on it (the
 	// server's registry mutex is the structural gate; this is the
 	// affordance).
-	const [compacting, setCompacting] = useState(initiallyCompacting);
+	const [serverCompacting, setCompacting] = useState(initiallyCompacting);
+	const [manualCompactPending, setManualCompactPending] = useState(false);
+	const manualCompactPendingRef = useRef(false);
+	const compacting = serverCompacting || manualCompactPending;
 	submissionLive.current.ready = !compacting && reconciliation === "ready";
 	// A failed model response (issue #110): Retry keeps the saved input
 	// and completed work, without another learner message. Offered from
@@ -1776,7 +1784,87 @@ export function Chat({
 
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
 
+	const taskOwnsDock = !!pending || pluginOwnsDock || !!activeProblem;
+	const slashSideSource = pending?.messageId ?? pendingPlugin?.occurrence.messageId ?? unreadablePlugin?.occurrence.messageId ?? activeProblemOccurrence?.messageId;
+	const slashSideSegment = slashSideSource ? sideSegmentId(nativeMessages, slashSideSource) : sideThread.currentSegmentId;
+	const openSlashSide = (draft?: string) => {
+		const origin = document.activeElement;
+		openSideThread({ anchor: { kind: "composer" }, sourceMessageId: slashSideSource, draft });
+		// A newly mounted thread takes focus itself. The same thread stays mounted.
+		if (sideThread.state?.segmentId !== slashSideSegment) return;
+		const navigation = sideNavigation.current;
+		requestAnimationFrame(() => {
+			const input = sessionFindScopeRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="side-thread-input"]');
+			if (input && sideNavigation.current === navigation && document.activeElement === origin && isInteractionScopeEligible(input, controller)) input.focus({ preventScroll: true });
+		});
+	};
+	const draftUnavailable = recording.active ? "Finish dictation first."
+		: submissionRunner.occupied ? "Wait for the current submission to finish."
+		: reconciliation !== "ready" || compacting || remoteLock ? "The session is temporarily unavailable." : undefined;
+	const learningDraftUnavailable = draftUnavailable ?? (taskOwnsDock && !slashSideSegment ? "No current step for a side conversation." : undefined);
+	const checkUnavailable = draftUnavailable ?? (taskOwnsDock ? "Finish the current question or task first."
+		: kind === "practice" ? "Available in teaching sessions." : undefined);
+	const nextUnavailable = draftUnavailable ?? (!nextReady || !sendAllowed ? "Available between practice problems."
+		: stagedImages.images.length || pendingTextInput ? "Send or remove the staged input first." : undefined);
+	const compactUnavailable = draftUnavailable ?? (busy ? "Wait for the current response to finish." : undefined);
+	const compactSession = async () => {
+		if (compactUnavailable || manualCompactPendingRef.current) return;
+		manualCompactPendingRef.current = true;
+		setManualCompactPending(true);
+		try {
+			const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/compact`, { method: "POST" });
+			const result = await response.json().catch(() => null) as { status?: string; error?: string | { message?: string } } | null;
+			if (!response.ok) {
+				const error = result?.error;
+				throw new Error((typeof error === "string" ? error : error?.message) ?? `Could not compact context (${response.status}).`);
+			}
+			if (result?.status === "compacted") showSessionNotice("compaction", "Context compacted.");
+			else if (result?.status === "insufficient-history") showSessionNotice("compaction", "There is not enough earlier context to compact yet.");
+			else throw new Error("Could not confirm context compaction.");
+		} catch (error) {
+			showSessionNotice("compaction", error instanceof Error ? error.message : "Could not compact context.", true);
+		} finally {
+			manualCompactPendingRef.current = false;
+			if (submissionMounted.current) setManualCompactPending(false);
+		}
+	};
+	const putLearningDraft = (prompt: string) => {
+		if (taskOwnsDock) {
+			openSlashSide(prompt);
+			return;
+		}
+		const origin = document.activeElement;
+		const previous = textRef.current;
+		applyText(previous ? `${previous}\n\n${prompt}` : prompt);
+		const revision = composerEditRevision.current;
+		requestAnimationFrame(() => {
+			const input = composerInputRef.current;
+			if (!input || document.activeElement !== origin || composerEditRevision.current !== revision || !isInteractionScopeEligible(input, controller)) return;
+			input.focus({ preventScroll: true });
+			window.getSelection()?.collapse(input, input.childNodes.length);
+		});
+	};
+	const slashCommands: SlashCommand[] = [
+		{ id: "hint", description: "Draft a request for a small hint", disabled: !!learningDraftUnavailable, disabledReason: learningDraftUnavailable,
+			run: () => putLearningDraft("Gib mir zum aktuellen Lernschritt einen kleinen Hinweis, mit dem ich selbst weiterkomme. Lass die Lösung offen.") },
+		{ id: "recap", description: "Draft a short recap request", disabled: !!learningDraftUnavailable, disabledReason: learningDraftUnavailable,
+			run: () => putLearningDraft("Fasse kurz zusammen, was wir bisher erarbeitet haben, was offen ist und wo ich weitermachen kann.") },
+		{ id: "example", description: "Draft a request for a separate example", disabled: !!learningDraftUnavailable, disabledReason: learningDraftUnavailable,
+			run: () => putLearningDraft("Zeig mir ein kurzes, eigenständiges Beispiel zum aktuellen Konzept. Lass die Lösung einer noch offenen Aufgabe offen.") },
+		{ id: "check", description: "Draft one understanding check", disabled: !!checkUnavailable, disabledReason: checkUnavailable,
+			run: () => putLearningDraft("Stell mir genau eine kurze Frage, bei der ich das aktuelle Konzept selbst erklären oder auf einen neuen Fall anwenden muss. Warte danach auf meine Antwort.") },
+		{ id: "cheatsheet", description: "Open the session cheat sheet", run: openCheatSheet },
+		{ id: "plan", description: "Open the session plan", disabled: !planTree, disabledReason: !planTree ? "No session plan yet." : undefined, run: openPlan },
+		{ id: "side", description: "Open a side conversation", disabled: !slashSideSegment, disabledReason: !slashSideSegment ? "No current step for a side conversation." : undefined,
+			run: () => openSlashSide() },
+		{ id: "next", description: "Start the next practice problem", disabled: !!nextUnavailable, disabledReason: nextUnavailable,
+			run: () => { if (!textRef.current.trim() && !stagedImages.imagesRef.current.length) sendNext(); } },
+		{ id: "compact", description: "Compact the session context", disabled: !!compactUnavailable, disabledReason: compactUnavailable,
+			run: () => { void compactSession(); } },
+	];
+
 	return (
+		<SlashCommandsProvider commands={surfaceTarget ? slashCommands : []}>
 		<ChatActionsContext.Provider
 			value={{
 				chatId,
@@ -2384,9 +2472,9 @@ export function Chat({
 				)}
 				{planOpen && !showCheatSheet && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
 				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
-				{cheatNotice && <div role="status" data-testid="cheat-sheet-notice" className={`pointer-events-auto fixed bottom-24 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border bg-card px-4 py-1.5 font-ui text-xs shadow-md ${cheatNotice.error ? "text-destructive" : "text-foreground"}`}>
-					{cheatNotice.text}
-					{!cheatNotice.error && <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={openCheatSheet}>Open</button>}
+				{sessionNotice && <div role={sessionNotice.error ? "alert" : "status"} data-testid={`${sessionNotice.source}-notice`} className={`pointer-events-auto fixed bottom-24 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border bg-card px-4 py-1.5 font-ui text-xs shadow-md ${sessionNotice.error ? "text-destructive" : "text-foreground"}`}>
+					{sessionNotice.text}
+					{sessionNotice.source === "cheat-sheet" && !sessionNotice.error && <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={openCheatSheet}>Open</button>}
 				</div>}
 				{citationEdit && (
 					<CitationCommentPopover
@@ -2430,6 +2518,7 @@ export function Chat({
 			}}
 		/>
 		</ChatActionsContext.Provider>
+		</SlashCommandsProvider>
 	);
 }
 

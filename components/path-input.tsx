@@ -13,6 +13,7 @@ import {
 } from "./path-input-dom";
 import { imageFilesOf } from "./composer-images";
 import { BROWSER_NOTICE, UNRESOLVED_PASTE_NOTICE, pastedFilePaths } from "./pasted-files";
+import { useSlashCommands } from "./slash-commands";
 
 export const INSERT_FILE_PATHS_EVENT = "lh:insert-file-paths";
 /** detail: { link, onInserted?(range) } — insert a citation link at the saved caret. */
@@ -45,6 +46,7 @@ export type PathInputProps = Omit<React.HTMLAttributes<HTMLDivElement>, "childre
 type Controller = {
 	external: (value: string) => void;
 	remember: () => void;
+	replaceSource: (source: string, start: number, end: number, text: string) => boolean;
 };
 
 /**
@@ -64,15 +66,19 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 }, forwardedRef) {
 	const rootRef = React.useRef<HTMLDivElement>(null);
 	const controllerRef = React.useRef<Controller | null>(null);
-	const callbacks = React.useRef({ onValueChange, singleLine, fileInsertion, onPasteImages, onPasteNotice });
 	const composing = React.useRef(false);
+	const slash = useSlashCommands({ editorRef: rootRef, value, singleLine, composing,
+		replace: (source, start, end, text) => controllerRef.current?.replaceSource(source, start, end, text) ?? false,
+	});
+	const setComposition = slash.setInComposition;
+	const callbacks = React.useRef({ onValueChange, singleLine, fileInsertion, onPasteImages, onPasteNotice, setComposition });
 	const [chips, setChips] = React.useState<ChipHost[]>([]);
 	// Keep this text child immutable: SSR/hydration gets the complete draft,
 	// while subsequent React renders leave the browser-owned editable DOM alone.
 	const initial = React.useRef({ value: normalizePathInputValue(value, singleLine), autoFocus, singleLine });
 
 	React.useImperativeHandle(forwardedRef, () => rootRef.current!, []);
-	React.useLayoutEffect(() => { callbacks.current = { onValueChange, singleLine, fileInsertion, onPasteImages, onPasteNotice }; }, [onValueChange, singleLine, fileInsertion, onPasteImages, onPasteNotice]);
+	React.useLayoutEffect(() => { callbacks.current = { onValueChange, singleLine, fileInsertion, onPasteImages, onPasteNotice, setComposition }; }, [onValueChange, singleLine, fileInsertion, onPasteImages, onPasteNotice, setComposition]);
 
 	React.useLayoutEffect(() => {
 		const root = rootRef.current!;
@@ -279,6 +285,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		function startComposition() {
 			remember();
 			composing.current = true;
+			callbacks.current.setComposition?.(true);
 			compositionStart = snapshot();
 		}
 		function endComposition() {
@@ -303,6 +310,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				compositionStart = null;
 				beforeEdit = null;
 				composing.current = false;
+				callbacks.current.setComposition?.(false);
 				if (reset) history.reset();
 				change({ value: nextValue, selection }, { record: !reset, before: previous, notify });
 				if (pendingPaste.length) { const text = pendingPaste.join(""); pendingPaste = []; replace(text); }
@@ -312,6 +320,12 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		}
 		controllerRef.current = {
 			remember,
+			replaceSource(source, start, end, text) {
+				if (composing.current || current !== source || readPathInput(root) !== source) return false;
+				remember();
+				change(replacePathSelection(current, { anchor: start, focus: end }, text));
+				return true;
+			},
 			external(next) {
 				next = normalizePathInputValue(next, callbacks.current.singleLine);
 				if (composing.current) { pendingExternal = next; return; }
@@ -365,11 +379,12 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 	return <>
 		<div
 			{...props}
+			{...slash.aria}
 			ref={rootRef}
-			role="textbox"
+			role={slash.open ? "combobox" : "textbox"}
 			aria-label={props["aria-label"] ?? placeholder}
-			aria-multiline={singleLine ? "false" : "true"}
-			aria-placeholder={placeholder}
+			aria-multiline={slash.open ? undefined : singleLine ? "false" : "true"}
+			aria-placeholder={slash.open ? undefined : placeholder}
 			contentEditable
 			suppressContentEditableWarning
 			data-file-path-input={fileInsertion ? "" : undefined}
@@ -381,8 +396,8 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) { event.stopPropagation(); return; }
 				onKeyDown?.(event);
 			}}
-			onFocus={(event) => { controllerRef.current?.remember(); onFocus?.(event); }}
-			onBlur={(event) => { controllerRef.current?.remember(); onBlur?.(event); }}
+			onFocus={(event) => { controllerRef.current?.remember(); slash.focus(); onFocus?.(event); }}
+			onBlur={(event) => { controllerRef.current?.remember(); slash.blur(); onBlur?.(event); }}
 			onInput={onInput}
 			onPaste={onPaste}
 			onCopy={onCopy}
@@ -393,5 +408,6 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		{chips.map(({ host, token }) => createPortal(token.kind === "path"
 			? <FilePathChip path={token.path} contentEditable={false} />
 			: <CitationChip citation={token.citation} variant="composer" contentEditable={false} source={{ start: token.start, end: token.end, link: token.text, host }} />, host))}
+		{slash.menu}
 	</>;
 });

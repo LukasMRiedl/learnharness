@@ -80,6 +80,8 @@ export function createInteractionLayers() {
 	let intentSequence = 0;
 	const listeners = new Set<() => void>();
 	const escapes = new WeakMap<KeyboardEvent, EscapeSnapshot>();
+	const editorKeys = new WeakMap<Element, (event: KeyboardEvent) => boolean>();
+	let editorEnterConsumed = false;
 	const closing = new Set<LayerId>();
 	const slots = new Map<string, OpeningLeaseState>();
 	const leaseStates = new WeakMap<OpeningLease, OpeningLeaseState>();
@@ -357,12 +359,30 @@ export function createInteractionLayers() {
 			}
 			return anchor?.ownerDocument.body ?? (typeof document === "undefined" ? null : document.body);
 		},
+		registerEditorKeys(editor: HTMLElement, handle: (event: KeyboardEvent) => boolean) {
+			editorKeys.set(editor, handle);
+			return () => { if (editorKeys.get(editor) === handle) editorKeys.delete(editor); };
+		},
 		captureKeyDown(event: KeyboardEvent) {
 			// Observe original ownership for action shortcuts too: a leaf closing
 			// a foreground must not expose the background to the same key.
 			const snapshot = snapshotEscape(event);
+			// An open editor suggestion list owns its keys before the host's
+			// capture-time question cycling/submit and floating panel Escape.
+			const target = event.target as HTMLElement | null;
+			const editorKey = target && editorKeys.get(target);
+			const composing = composingQuestionKey(event);
+			if (event.key === "Enter" && !composing) {
+				// A held Enter must not submit through the field exposed by its command.
+				if (event.repeat && editorEnterConsumed) { event.preventDefault(); event.stopPropagation(); return; }
+				editorEnterConsumed = false;
+			}
+			if (editorKey && !composing && target.ownerDocument.activeElement === target && elementEligible(target) && editorKey(event)) {
+				if (event.key === "Enter") editorEnterConsumed = true;
+				return;
+			}
 			// A floating panel dismisses before the shared page's field shortcuts.
-			if (event.key === "Escape" && snapshot.owner?.kind === "panel" && !composingQuestionKey(event)) {
+			if (event.key === "Escape" && snapshot.owner?.kind === "panel" && !composing) {
 				if (store.dispatchEscape(event) !== null) event.stopPropagation();
 				return;
 			}
