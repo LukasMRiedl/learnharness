@@ -19,7 +19,7 @@ afterEach(async () => {
 	restoreDom?.();
 });
 
-async function render(parts: LhViewPart[], isStreaming = false, boundary?: number) {
+async function render(parts: LhViewPart[], isStreaming = false, boundary?: number, addAnswer?: (text: string) => void) {
 	if (!root) {
 		restoreDom = installModalDom(dom);
 		root = createRoot(document.body);
@@ -27,7 +27,8 @@ async function render(parts: LhViewPart[], isStreaming = false, boundary?: numbe
 	await act(async () => {
 		root!.render(<AssistantTranscriptParts parts={parts} isStreaming={isStreaming}
 			hasStepBoundary={index => index === boundary}
-			renderPart={(part, index) => <div key={index} data-part={index}>{part.text ?? part.type}</div>}
+			renderAnswerAction={addAnswer && (text => <button data-answer-action onClick={() => addAnswer(text)}>Add</button>)}
+			renderPart={(part, index, answerAction) => <div key={index} data-part={index}>{answerAction}{part.text ?? part.type}</div>}
 		/>);
 	});
 }
@@ -91,4 +92,38 @@ test("a tool-only streamed run keeps one collapsed trigger as later thoughts arr
 	assert.deepEqual(triggers(), [trigger]);
 	assert.equal(trigger!.textContent, "AGENT’S THINKING");
 	assert.equal(document.querySelector('[data-part="4"]')?.textContent, "Visible lesson");
+});
+
+test("the first complete answer after thinking has one action on the thinking row", async () => {
+	const added: string[] = [];
+	const addAnswer = (text: string) => { added.push(text); };
+	const first = "  Answer with **Markdown**\n";
+	const second = "More detail";
+	const think = [step, reasoning("Private thought"), step];
+	await render([...think, { type: "text", text: first, state: "streaming" }], true, undefined, addAnswer);
+	const [trigger] = triggers();
+	assert.equal(document.querySelector("[data-answer-action]"), null);
+
+	await render([...think, { type: "text", text: first }, { type: "text", text: second }], false, undefined, addAnswer);
+	assert.deepEqual(triggers(), [trigger]);
+	const actions = [...document.querySelectorAll<HTMLButtonElement>("[data-answer-action]")];
+	assert.equal(actions.length, 2);
+	assert.equal(trigger!.nextElementSibling, actions[0]);
+	assert.equal(document.querySelector('[data-part="3"] [data-answer-action]'), null);
+	assert.equal(document.querySelector('[data-part="4"] [data-answer-action]'), actions[1]);
+	await act(async () => { for (const action of actions) action.click(); });
+	assert.deepEqual(added, [first, second]);
+	assert.equal(trigger!.getAttribute("aria-expanded"), "false");
+});
+
+test("answer actions stay with their passages across visible step and question boundaries", async () => {
+	const addAnswer = () => {};
+	for (const [parts, boundary] of [
+		[[reasoning("Thought"), step, { type: "text", text: "After divider" }], 1],
+		[[reasoning("Thought"), { type: "tool-quiz" }, { type: "text", text: "After quiz" }], undefined],
+	] as const) {
+		await render([...parts], false, boundary, addAnswer);
+		assert.equal(triggers()[0]!.nextElementSibling, null);
+		assert.equal(document.querySelector("[data-answer-action]")?.parentElement?.getAttribute("data-part"), "2");
+	}
 });

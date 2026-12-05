@@ -2054,7 +2054,15 @@ export function Chat({
 												parts={m.parts}
 												isStreaming={status === "streaming" && mi === messages.length - 1}
 												hasStepBoundary={pi => teachingStarts === pi || sideEntriesByIndex?.has(pi) === true}
-												renderPart={(part, pi) => {
+												renderAnswerAction={text => (
+													<Button type="button" variant="ghost" size="icon-xs" data-testid="add-to-cheatsheet" data-session-find-exclude=""
+														aria-label="Add this answer to the cheat sheet" title="Add to cheat sheet"
+														onClick={() => void addToCheatSheet(text)}
+														className="shrink-0 text-muted-foreground/40 hover:text-muted-foreground">
+														<PlusIcon aria-hidden="true" className="size-3.5" />
+													</Button>
+												)}
+											renderPart={(part, pi, answerAction) => {
 												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
 												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
 												// A tool call that errored BACK TO THE AGENT (validation
@@ -2081,15 +2089,7 @@ export function Chat({
 														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
 														return (
 															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																{m.role === "assistant" && part.state !== "streaming" && (part.text ?? "").trim() && (
-																	<TranscriptLineAction edge="start">
-																		<Button type="button" variant="ghost" size="icon-xs" data-testid="add-to-cheatsheet" aria-label="Add this answer to the cheat sheet" title="Add to cheat sheet"
-																			onClick={() => void addToCheatSheet(part.text ?? "")}
-																			className="text-muted-foreground/40 hover:text-muted-foreground">
-																			<PlusIcon aria-hidden="true" className="size-3.5" />
-																		</Button>
-																	</TranscriptLineAction>
-																)}
+																{answerAction && <TranscriptLineAction edge="start">{answerAction}</TranscriptLineAction>}
 																<MessageResponse>{part.text}</MessageResponse>
 															</div>
 														);

@@ -12,21 +12,32 @@ function isThinkingPart(part: LhViewPart): boolean {
 	);
 }
 
-export function AssistantTranscriptParts({ parts, isStreaming, hasStepBoundary, renderPart }: {
+export function AssistantTranscriptParts({ parts, isStreaming, hasStepBoundary, renderPart, renderAnswerAction }: {
 	parts: readonly LhViewPart[];
 	isStreaming: boolean;
 	hasStepBoundary: (index: number) => boolean;
-	renderPart: (part: LhViewPart, index: number) => ReactNode;
+	renderPart: (part: LhViewPart, index: number, answerAction?: ReactNode) => ReactNode;
+	renderAnswerAction?: (text: string) => ReactNode;
 }) {
+	const answerActionFor = (part: LhViewPart) => {
+		if (part.type === "text" && part.state !== "streaming" && part.text?.trim()) {
+			return renderAnswerAction?.(part.text);
+		}
+	};
 	let lastThinkingIndex = -1;
+	let thinkingActionIndex = -1;
 	return parts.map((part, index) => {
 		if (index <= lastThinkingIndex) return null;
-		if (!isThinkingPart(part)) return renderPart(part, index);
+		if (!isThinkingPart(part)) {
+			const answerAction = index === thinkingActionIndex ? undefined : answerActionFor(part);
+			return renderPart(part, index, answerAction);
+		}
 
 		// Provider step markers can sit between a tool call and the next
 		// thought. Phase dividers and side questions keep their own positions.
 		const steps: ReactNode[] = [];
-		for (let nextIndex = index; nextIndex < parts.length; nextIndex++) {
+		let nextIndex = index;
+		for (; nextIndex < parts.length; nextIndex++) {
 			const next = parts[nextIndex]!;
 			if (next.type === "step-start" && !hasStepBoundary(nextIndex)) continue;
 			if (!isThinkingPart(next)) break;
@@ -36,9 +47,16 @@ export function AssistantTranscriptParts({ parts, isStreaming, hasStepBoundary, 
 				: <ToolPartRenderer key={nextIndex} part={next} />);
 		}
 
+		const next = parts[nextIndex];
+		const answerAction = next && !hasStepBoundary(nextIndex) ? answerActionFor(next) : undefined;
+		if (answerAction) thinkingActionIndex = nextIndex;
+
 		return (
 			<Reasoning key={`thinking-${index}`} isStreaming={isStreaming && lastThinkingIndex === parts.length - 1} className="mb-2">
-				<ReasoningTrigger />
+				<div className="flex items-center gap-2">
+					<ReasoningTrigger className="min-w-0 flex-1" />
+					{answerAction}
+				</div>
 				<ReasoningContent>{steps}</ReasoningContent>
 			</Reasoning>
 		);
