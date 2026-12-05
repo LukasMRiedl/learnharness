@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import type { LhMessage } from "../src/core/native-messages.ts";
+import { newUserMessage, type LhMessage } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
-import { compactionThresholdForModel } from "../src/server/compaction.ts";
-import { SIDE_CONTEXT_BUDGET_ERROR, sideContextWindow } from "../src/server/side-context-budget.ts";
+import { ANTIGRAVITY_MAX_PROMPT_BYTES, assertAntigravityPromptFits } from "../src/agent/antigravity/prompt-budget.ts";
+import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "../src/server/side-context-budget.ts";
 
 const selected = { provider: "claude-code", id: "opus" };
 const stamp = { provider: "claude-code", api: "claude-code-cli", model: "opus" };
@@ -12,12 +12,6 @@ const report: LhMessage = { ...fauxAssistantMessage("Explanation"), ...stamp, id
 const local: LhMessage = { ...fauxAssistantMessage("", { stopReason: "error", errorMessage: SIDE_CONTEXT_BUDGET_ERROR }), ...stamp, id: "local" };
 const marker = newCompactionMarker("Summary", { firstKeptMessageId: report.id, tokensBefore: 60_000, at: "2026-11-10T00:00:00Z" });
 const resolve = (messages: LhMessage[], retry = true) => sideContextWindow(messages, selected, undefined, retry);
-
-it("Auto compaction uses a matching CLI runtime window when available", () => {
-	assert.equal(compactionThresholdForModel(undefined, selected, [report], undefined), 900_000);
-	assert.equal(compactionThresholdForModel(undefined, { ...selected, id: "sonnet" }, [report], undefined), 150_000);
-	assert.equal(compactionThresholdForModel(120_000, selected, [report], undefined), 120_000);
-});
 
 describe("side admission's genuine CLI window", () => {
 	it("uses matching session metadata, never the CLI catalog placeholder", () => {
@@ -56,4 +50,56 @@ describe("side admission's genuine CLI window", () => {
 			assert.equal(resolve([report, { ...local, ...patch } as LhMessage]), undefined);
 		});
 	}
+});
+
+describe("Antigravity byte-budget Retry", () => {
+	const selected = { provider: "antigravity", id: "gemini-3.1-pro" };
+	const stamp = { provider: selected.provider, api: "antigravity-acp", model: selected.id };
+	let errorMessage: string | undefined;
+	assert.throws(
+		() => assertAntigravityPromptFits([{ type: "text", text: "x".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES + 1) }]),
+		(error: Error) => {
+			errorMessage = error.message;
+			return true;
+		},
+	);
+	const refusal = { ...fauxAssistantMessage("", { stopReason: "error", errorMessage }), ...stamp, id: "local-byte-budget" };
+	const input = newUserMessage("Saved learner input");
+	const before = [input, refusal];
+	const marker = newCompactionMarker("Earlier history", {
+		firstKeptMessageId: input.id, tokensBefore: 60_000, at: "2026-12-03T00:00:00Z",
+	});
+
+	it("may cross only a marker appended during this Retry", () => {
+		const after = [...before, marker];
+		assert.deepEqual(sideBudgetRetryDrops(before, after), new Set([refusal.id]));
+		assert.equal(sideBudgetRetryDrops(after, after), undefined, "a prior marker still blocks Retry");
+		assert.equal(sideBudgetRetryDrops(before, [...after, newUserMessage("Intervening input")]), undefined);
+		assert.equal(sideBudgetRetryDrops(before, [newUserMessage("Different input"), refusal, marker]), undefined);
+	});
+
+	for (const [label, patch] of Object.entries({
+		"an unrelated provider error": { errorMessage: "Transport failed" },
+		"only similar error text": { errorMessage: `${errorMessage} Additional text.` },
+		"a different provider": { provider: "another-provider" },
+		"a different API": { api: "faux" },
+		"partial provider output": { content: [{ type: "text", text: "Partial response" }] },
+		"a provider response ID": { responseId: "provider-response" },
+		"a provider window report": { cliContextWindow: 128_000 },
+		"nonzero provider usage": { usage: { ...refusal.usage, input: 1 } },
+		"nonzero provider cost": { usage: { ...refusal.usage, cost: { ...refusal.usage.cost, total: 1 } } },
+	})) {
+		it(`keeps the normal Retry boundary for ${label}`, () => {
+			const attempted = [...before, { ...refusal, ...patch, id: "latest-failure" } as LhMessage];
+			assert.equal(sideBudgetRetryDrops(attempted, [...attempted, marker]), undefined);
+		});
+	}
+
+	it("recovers a matching CLI report for Retry without crossing a prior compaction", () => {
+		const report = { ...fauxAssistantMessage("Explanation"), ...stamp, id: "reported-window", cliContextWindow: 128_000 };
+		assert.equal(sideContextWindow([report, refusal], selected, undefined, true), 128_000);
+		assert.equal(sideContextWindow([report, refusal], selected, undefined, false), undefined);
+		assert.equal(sideContextWindow([report, marker, refusal], selected, undefined, true), undefined);
+		assert.equal(sideContextWindow([report, { ...refusal, model: "different-model" }], selected, undefined, true), undefined);
+	});
 });

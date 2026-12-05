@@ -24,10 +24,12 @@ import {
 	deleteAntigravityTokenFile,
 	ensureAntigravityProfile,
 	isAntigravityProfileSignedIn,
+	resolveAntigravityProfileDir,
 	touchAntigravityKeyringUnavailable,
 	verifyBrowserWrapper,
 	type BrowserWrapper,
 } from "./profile.ts";
+import { forgetAllAntigravityCheckpoints } from "./session-cache.ts";
 
 export { terminateAcpProcess };
 
@@ -465,6 +467,12 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 
 			try {
 				const profileDir = ensureProfile();
+				await shutdownAntigravityProcesses();
+				if (attempt.cancelled) {
+					await finishAttempt("cancelled", null);
+					return;
+				}
+				forgetAllAntigravityCheckpoints(profileDir);
 				if (runtime.kind === "cli") {
 					touchAntigravityKeyringUnavailable(profileDir, platform);
 				}
@@ -797,8 +805,11 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 		await shutdownAntigravityProcesses();
 
 		try {
+			const profileDir = runtime || deps.ensureProfile
+				? ensureProfile()
+				: resolveAntigravityProfileDir({ authFile: deps.authFile, env: deps.env });
+			forgetAllAntigravityCheckpoints(profileDir);
 			if (runtime) {
-				const profileDir = ensureProfile();
 				if (runtime.kind === "cli") {
 					touchAntigravityKeyringUnavailable(profileDir, platform);
 				}

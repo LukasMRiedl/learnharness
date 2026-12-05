@@ -316,6 +316,26 @@ test("deleting legacy completed work needs no preceding recovery poll", async ()
 	assert.equal(stores.chatStore.getChat(owner.id), null);
 });
 
+test("deleting a chat releases its pending Antigravity learner question", async (t) => {
+	const { parkAntigravityProcess, findParkedAntigravityProcess, unparkAntigravityProcess } =
+		await import("../src/agent/antigravity/live-processes.ts");
+	const owner = chat(true);
+	let killed = false;
+	const worker = {
+		owner: Symbol("deletion-test"), sessionId: owner.id, toolCallIds: ["pending-question"],
+		kill: async () => { killed = true; }, forceCleanupSync: () => {},
+	};
+	t.after(() => unparkAntigravityProcess(worker));
+	parkAntigravityProcess(worker, true);
+	assert(beginTurn(owner.id));
+	assert.equal((await deleteChatSession(owner.id, "preserve-graph")).ok, false);
+	assert.equal(killed, false);
+	endTurn(owner.id);
+	assert.equal((await deleteChatSession(owner.id, "preserve-graph")).ok, true);
+	assert.equal(killed, true);
+	assert.equal(findParkedAntigravityProcess(worker.toolCallIds, worker.owner, owner.id), null);
+});
+
 test("deletion still refuses a computing worker or a live turn", async () => {
 	const owner = chat();
 	const computing = stores.jobStore.createJob({ kind: "research", chatId: owner.id, toolCallId: "computing-delete" });
