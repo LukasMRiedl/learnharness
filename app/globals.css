@@ -206,8 +206,9 @@ body {
 	position-anchor: --lh-session-dock;
 	top: var(--lh-cheat-sheet-top);
 	right: 0.5rem;
-	width: min(calc(100dvw - 3rem), calc((100dvh - var(--lh-cheat-sheet-top) - 0.5rem) * (var(--lh-letter-ratio))));
-	width: min(calc(100dvw - 3rem), calc((100dvh - var(--lh-cheat-sheet-top) - 0.5rem - anchor-size(--lh-session-dock height, 0px)) * (var(--lh-letter-ratio))));
+	width: min(calc(100dvw - 3rem), 44rem);
+	max-height: calc(100dvh - var(--lh-cheat-sheet-top) - 0.5rem);
+	max-height: calc(100dvh - var(--lh-cheat-sheet-top) - 0.5rem - anchor-size(--lh-session-dock height, 0px));
 	aspect-ratio: var(--lh-letter-ratio);
 }
 .lh-session-dock {
