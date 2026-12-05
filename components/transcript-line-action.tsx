@@ -4,18 +4,23 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 const proseLine = "p, li, h1, h2, h3, h4, h5, h6";
 const separateRow = "pre, table, figure, button, [role='button'], [hidden], [aria-hidden='true'], [data-streamdown='table'], [data-testid='math-display']";
+const closedDisclosure = "button[aria-expanded='false'][aria-controls]:not([hidden], [aria-hidden='true'])";
 type Edge = "start" | "end";
 
 function lineSlot(row: Element, source: Element | null, edge: Edge) {
 	const button = row.firstElementChild;
-	let prose = source;
-	while (prose && !prose.matches(separateRow) && !prose.matches(proseLine)) {
-		prose = edge === "start" ? prose.firstElementChild : prose.lastElementChild;
+	if (!source || !button) return null;
+	const footer = source.lastElementChild;
+	const inFooter = edge === "end" && footer?.matches("[data-plugin-question-footer]");
+	let content = inFooter ? footer : source;
+	while (content && !content.matches(separateRow) && !content.matches(proseLine)) {
+		content = edge === "start" ? content.firstElementChild : content.lastElementChild;
 	}
-	if (!source || !button || !prose?.matches(proseLine)) return null;
-	const range = row.ownerDocument.createRange();
-	range.selectNodeContents(prose);
-	const ink = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0);
+	if (!content || !content.matches(inFooter ? closedDisclosure : proseLine)) return null;
+	const range = inFooter ? null : row.ownerDocument.createRange();
+	range?.selectNodeContents(content);
+	const ink = Array.from(range ? range.getClientRects() : content.getClientRects())
+		.filter(rect => rect.width > 0 && rect.height > 0);
 	const line = ink.reduce<DOMRect | null>((best, rect) =>
 		!best || (edge === "start" ? rect.top < best.top : rect.bottom > best.bottom) ? rect : best, null);
 	if (!line) return null;
@@ -27,9 +32,20 @@ function lineSlot(row: Element, source: Element | null, edge: Edge) {
 	const rowRight = row.getBoundingClientRect().right;
 	const paddingRight = Number.parseFloat(getComputedStyle(source).paddingRight) || 0;
 	const right = Math.min(rowRight, bounds.right - paddingRight);
-	const minLeft = ink.reduce((left, rect) =>
+	let minLeft = ink.reduce((left, rect) =>
 		rect.bottom > top && rect.top < bottom ? Math.max(left, rect.right + 6) : left,
-		prose.getBoundingClientRect().left);
+		content.getBoundingClientRect().left);
+	if (inFooter) {
+		// A taller side button can reach into an adjacent footer row.
+		for (let branch: Element | null = content; branch && branch !== source; branch = branch.parentElement) {
+			for (let sibling = branch.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+				const rect = sibling.getBoundingClientRect();
+				if (rect.width > 0 && rect.height > 0 && rect.bottom > top && rect.top < bottom) {
+					minLeft = Math.max(minLeft, rect.right + 6);
+				}
+			}
+		}
+	}
 	const offset = edge === "start" ? top - bounds.top : bounds.bottom - bottom;
 	return { rowRight, right, minLeft, width: size.width, top, bottom, offset };
 }
@@ -76,7 +92,7 @@ export function TranscriptLineAction({ children, edge }: { children: ReactNode; 
 					observeNeighbors();
 					if (source) {
 						resize.observe(source);
-						changes.observe(source, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "aria-hidden", "data-state"] });
+						changes.observe(source, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "aria-hidden", "aria-expanded", "data-state"] });
 					}
 				}
 				placeLineAction(row, source, edge);

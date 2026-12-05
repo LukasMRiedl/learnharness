@@ -80,7 +80,7 @@ export function PluginQuestionAnswered({ snapshot, answer, chatId, registration 
 			{(answer.thinking !== undefined || !!answer.images?.thinking?.length) && <ThinkingBlock
 				testId="your-thinking" label="YOUR THINKING" text={answer.thinking ?? ""} images={answer.images?.thinking} inCard
 			/>}
-			<div ref={footerRoot} />
+			<div ref={footerRoot} data-plugin-question-footer="" />
 		</div>
 	</>;
 }
