@@ -18,7 +18,7 @@ export function SessionViewOverlay({ label, title, testId, onClose, children, su
 	const ownRef = useRef<HTMLDivElement>(null);
 	const rootRef = surfaceRef ?? ownRef;
 	const layer = useInteractionLayer({
-		kind: "view", enabled: true, rootRef,
+		kind: letterSheet ? "panel" : "view", enabled: true, rootRef,
 		onClose: reason => onClose(reason) ?? "closed",
 	});
 
@@ -32,6 +32,10 @@ export function SessionViewOverlay({ label, title, testId, onClose, children, su
 			style={{ zIndex: 100 + layer.order }}
 			role="region"
 			aria-label={label}
+			onKeyDown={event => {
+				// Sheet controls keep native Enter without submitting the chat below.
+				if (letterSheet && event.key === "Enter") event.stopPropagation();
+			}}
 			onClick={event => {
 				if (!letterSheet && !fullscreen && event.target === event.currentTarget) onClose("backdrop");
 			}}

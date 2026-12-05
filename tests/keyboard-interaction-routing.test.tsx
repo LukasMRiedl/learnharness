@@ -18,6 +18,9 @@ import { useChainNavigation, chainRow } from "../components/chain-navigation.ts"
 import { QuestionDock } from "../components/question-dock.tsx";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 import { SessionFind } from "../components/session-find.tsx";
+import { Composer } from "../components/composer.tsx";
+import { SessionViewOverlay } from "../components/session-view-overlay.tsx";
+import { ownPluginQuestionKeys } from "../components/plugin-question-keys.ts";
 
 let root: Root | undefined;
 let cleanup: (() => void) | undefined;
@@ -59,11 +62,11 @@ function fixture() {
 	}
 	async function key(target: HTMLElement, key: string, extra: Record<string, unknown> = {}) {
 		const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
-		Object.assign(event, { key, ...extra });
+		Object.assign(event, { key, target, ...extra });
 		await act(async () => {
 			// linkedom lacks window capture: invoke the provider's exact step.
 			controller?.captureKeyDown(event as unknown as KeyboardEvent);
-			target.dispatchEvent(event);
+			if (!event.cancelBubble) target.dispatchEvent(event);
 		});
 		return event;
 	}
@@ -74,6 +77,79 @@ function fixture() {
 }
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; cleanup?.(); cleanup = undefined; });
 const get = (id: string) => document.querySelector<HTMLElement>(`[data-testid='${id}']`)!;
+it("a floating cheat sheet permits focused chat submission and retains its own Escape", async () => {
+	const f = fixture(); let sends = 0, closes = 0, cancels = 0;
+	await f.render(<>
+		<div data-testid="chat"><Composer busy={false} value="Draft message" onChange={() => {}}
+			onSend={() => { if (isInteractionScopeEligible(get("chat"), f.controller())) sends++; }}
+			onStop={() => {}} onEscape={() => { cancels++; }} canSend /></div>
+		<SessionViewOverlay letterSheet label="Cheat sheet" title="Cheat sheet" testId="sheet" onClose={() => { closes++; }}>
+			<div contentEditable suppressContentEditableWarning data-testid="sheet-editor" />
+		</SessionViewOverlay>
+		<div data-testid="blocking-surface" />
+	</>);
+	const editor = get("composer").querySelector<HTMLElement>("[data-file-path-input]")!;
+	editor.focus();
+	assert.equal((await f.key(editor, "Enter")).defaultPrevented, true);
+	assert.equal(sends, 1);
+	await f.key(editor, "Enter", { ctrlKey: true }); assert.equal(sends, 2);
+	await f.key(editor, "Enter", { shiftKey: true }); assert.equal(sends, 2);
+	get("sheet-editor").focus();
+	assert.equal((await f.key(get("sheet-editor"), "Enter")).defaultPrevented, false);
+	assert.equal(sends, 2);
+	for (const kind of ["modal", "popup", "view"] as const) {
+		const remove = f.addLayer(kind, kind, get("blocking-surface"));
+		editor.focus(); await f.key(editor, "Enter"); assert.equal(sends, 2, kind); remove();
+	}
+	editor.focus();
+	await f.key(editor, "Escape", { isComposing: true }); assert.equal(closes, 0);
+	const escape = await f.key(editor, "Escape");
+	f.controller().dispatchEscape(escape as unknown as KeyboardEvent);
+	assert.equal(closes, 1);
+	assert.equal(cancels, 0);
+	assert.equal(sends, 2);
+});
+
+it("cheat sheet Enter stays local and underlying blocking layers still protect the chat", async () => {
+	const f = fixture(); let sends = 0;
+	function Scene({ sheet }: { sheet: boolean }) {
+		const chat = useRef<HTMLDivElement>(null);
+		useEnterSubmits(() => { sends++; }, chat);
+		return <><div ref={chat} data-testid="chat" /><div data-testid="blocking-surface" />
+			{sheet && <SessionViewOverlay letterSheet label="Cheat sheet" title="Cheat sheet" testId="sheet" onClose={() => {}}>
+				<button data-testid="sheet-button">Edit</button><div contentEditable suppressContentEditableWarning data-testid="sheet-editor" />
+			</SessionViewOverlay>}
+		</>;
+	}
+	await f.render(<Scene sheet />);
+	const release = ownPluginQuestionKeys({
+		eligible: () => isInteractionScopeEligible(get("chat"), f.controller()),
+		contains: target => get("chat").contains(target as Node), key: () => "pass", cycle: () => {},
+		submit: () => { sends++; },
+	});
+	try {
+		for (const id of ["sheet-button", "sheet-editor", "sheet-close"]) {
+			for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+				assert.equal((await f.key(get(id), "Enter", modifier)).defaultPrevented, false);
+				assert.equal(sends, 0);
+			}
+		}
+	} finally { release(); }
+	for (const id of ["sheet-button", "sheet-editor", "sheet-close"]) {
+		get(id).focus();
+		assert.equal((await f.key(get(id), "Enter")).defaultPrevented, false);
+		assert.equal(sends, 0);
+	}
+	await f.key(document.body, "Enter"); assert.equal(sends, 1);
+	for (const kind of ["modal", "popup", "view"] as const) {
+		await f.render(<Scene sheet={false} />);
+		const remove = f.addLayer(kind, kind, get("blocking-surface"));
+		await f.render(<Scene sheet />);
+		assert.equal(isInteractionScopeEligible(get("chat"), f.controller()), false, kind);
+		await f.key(document.body, "Enter"); assert.equal(sends, 1, kind); remove();
+	}
+});
+
 function Shortcuts() {
 	const router = { bfcacheId: "keyboard-fixture", back() {}, forward() {}, refresh() {}, push() {}, replace() {}, prefetch() {} };
 	return <AppRouterContext.Provider value={router}><KeyboardShortcuts /></AppRouterContext.Provider>;
