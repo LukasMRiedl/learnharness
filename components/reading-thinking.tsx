@@ -45,9 +45,10 @@ export function ReadingThinkingField({
 	onEscape?: () => void;
 	/** The check waits CLOSED — Enter opens it (owner, keyboard round
 	 *  2026-10-06). The caller finishes any live dictation FIRST (the
-	 *  flush lands here — the field is the live claim), then reveals.
+	 *  flush lands here — the field is the live claim), then reveals
+	 *  and moves focus to the answer editor.
 	 *  Absent = the check is open: Enter keeps the dumping convention. */
-	onOpen?: () => void;
+	onOpen?: (origin: Element) => void;
 	/** Primary dictation claim — true while the check is behind its reveal. */
 	claim: boolean;
 	inputRef?: RefObject<HTMLDivElement | null>;
@@ -134,7 +135,7 @@ export function ReadingThinkingField({
 					if (e.key === "Enter" && onOpen !== undefined && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
 						e.preventDefault();
 						e.stopPropagation();
-						onOpen();
+						onOpen(e.currentTarget);
 						return;
 					}
 					// The dock's dumping convention: plain Enter is a newline.

@@ -2726,6 +2726,7 @@ export function DockOverlay({
 
 	const pendingId = pluginQuestion ? pluginQuestionOccurrenceKey(pluginQuestion.occurrence) : unreadablePlugin ? "unreadable-plugin-question" : pending?.key ?? null;
 	const readingInputRef = useRef<HTMLDivElement>(null);
+	const answerFocusOrigin = useRef<Element | null>(null);
 	const ownsDock = !!pending || !!pluginQuestion || unreadablePlugin || !!practice;
 	const initialPendingRef = useRef(pendingId);
 	// Stable reader objects with `changed` from the start (React's development
@@ -2750,6 +2751,7 @@ export function DockOverlay({
 	if (pendingId !== prevPendingIdRef.current) {
 		const wasQuestion = prevPendingIdRef.current !== null;
 		prevPendingIdRef.current = pendingId;
+		answerFocusOrigin.current = null;
 		if (pendingId && requiresReveal) {
 			const arrival = revealArrival(wasQuestion);
 			setExpanded(arrival.expanded);
@@ -2974,13 +2976,27 @@ export function DockOverlay({
 			expandIntentRef.current = false;
 		});
 	};
-	const expandAndReveal = () => {
+	const expandAndReveal = (focusOrigin?: Element) => {
+		if (pendingId !== prevPendingIdRef.current) return;
+		answerFocusOrigin.current = focusOrigin ?? null;
 		setRevealed(true); // the teach-check invitation was accepted (W5)
 		setExpanded(true);
 		void suppressFoldDuringReveal();
 	};
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
+	const openQuestionFromKeyboard = useCallback((origin: Element | null) => {
+		const open = expandAndRevealRef.current;
+		void finishDictation().then(() => open(origin ?? undefined));
+	}, []);
+	const claimAnswerFocus = useCallback((target: HTMLElement) => {
+		const origin = answerFocusOrigin.current;
+		answerFocusOrigin.current = null;
+		if (!origin || !isInteractionScopeEligible(target, controller)) return false;
+		const doc = origin.ownerDocument;
+		// The reveal button unmounts when opened. Otherwise keep any newer focus.
+		return doc.activeElement === origin || (!origin.isConnected && doc.activeElement === doc.body);
+	}, [controller]);
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
 	// while a question waits with the dock CLOSED — behind its reveal
 	// invitation or collapsed by scroll — Enter is never dead. Any live
@@ -3005,13 +3021,11 @@ export function DockOverlay({
 			)
 				return;
 			e.preventDefault();
-			void finishDictation().then(() => {
-				expandAndRevealRef.current();
-			});
+			openQuestionFromKeyboard(document.activeElement);
 		};
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [pending, pluginQuestion, unreadablePlugin, expanded, controller]);
+	}, [pending, pluginQuestion, unreadablePlugin, expanded, controller, openQuestionFromKeyboard]);
 
 	useEffect(() => {
 		const el = scrollRef.current;
@@ -3032,7 +3046,10 @@ export function DockOverlay({
 				// folded on stick-to-bottom's catch-up transients; a real fold
 				// needs the distance AND stick-to-bottom agreeing the learner
 				// left the bottom.
-				if (d > COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
+				if (d > COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) {
+					answerFocusOrigin.current = null;
+					setExpanded(false);
+				}
 			} else if (d < EXPAND_DIST) {
 				// Teach checks stay collapsed until the learner opens them (W5): the
 				// at-bottom auto-expand would pop the form over the teaching.
@@ -3110,15 +3127,7 @@ export function DockOverlay({
 							revision={readingThinkingRevision}
 							onChange={onReadingThinking}
 							onEscape={dictationCancel}
-							onOpen={
-								!expanded
-									? () => {
-											void finishDictation().then(() => {
-												expandAndRevealRef.current();
-											});
-										}
-									: undefined
-							}
+							onOpen={!expanded ? openQuestionFromKeyboard : undefined}
 							claim={revealPending}
 							onSend={onSendReadingThinking}
 							sendDisabled={readingSendDisabled}
@@ -3135,7 +3144,7 @@ export function DockOverlay({
 							className={mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
 						>
 							{pluginQuestion && pluginDraft ? (
-								<PluginQuestionDock viewReader={customViewReader} thinkingImages={questionThinkingImages} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={expanded} reveal={revealPending} onExpand={expandAndReveal} ready={pluginReady} available={pluginAvailable} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} />
+								<PluginQuestionDock viewReader={customViewReader} thinkingImages={questionThinkingImages} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={expanded} reveal={revealPending} onExpand={expandAndReveal} claimAnswerFocus={claimAnswerFocus} ready={pluginReady} available={pluginAvailable} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} />
 							) : unreadablePlugin ? (
 								<div className="px-4 py-3">
 									{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
@@ -3150,7 +3159,8 @@ export function DockOverlay({
 									expanded={expanded}
 									reveal={revealPending}
 									phase={phase}
-									onExpand={expandAndReveal}
+									onExpand={origin => { if (origin) openQuestionFromKeyboard(origin); else expandAndReveal(); }}
+									claimAnswerFocus={claimAnswerFocus}
 									onSubmit={onSubmitAnswer}
 									onPrepareSubmission={onPrepareBuiltin}
 									hasPendingInput={onBuiltinPendingInput}

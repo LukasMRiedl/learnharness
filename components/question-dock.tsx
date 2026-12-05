@@ -189,7 +189,8 @@ export interface QuestionDockProps {
 	 * has revealed (afterwards the normal collapse machine rules apply).
 	 */
 	reveal?: boolean;
-	onExpand: () => void;
+	onExpand: (focusOrigin?: Element) => void;
+	claimAnswerFocus?: (target: HTMLElement) => boolean;
 	onSubmit: (output: QuestionAnswerData) => void;
 	onPrepareSubmission?: PrepareBuiltinSubmission;
 	hasPendingInput?: (question: QuestionData) => boolean;
@@ -240,6 +241,7 @@ export function QuestionDock({
 	expanded,
 	reveal = false,
 	onExpand,
+	claimAnswerFocus,
 	onSubmit,
 	onPrepareSubmission,
 	hasPendingInput,
@@ -302,6 +304,7 @@ export function QuestionDock({
 					input={parsed}
 					phase={phase}
 					active={expanded}
+					claimAnswerFocus={claimAnswerFocus}
 					onSubmit={onSubmit}
 					onPrepareSubmission={onPrepareSubmission}
 					hasPendingInput={hasPendingInput}
@@ -336,7 +339,7 @@ export function QuestionDockBar({
 }: {
 	toolName: "quiz" | "ask_user_question" | "explain";
 	question: string;
-	onExpand: () => void;
+	onExpand: (focusOrigin?: Element) => void;
 	variant?: "collapsed" | "reveal";
 	/** The kind chip's text (owner 2026-10-03): "Prediction" when a
 	 *  predict-type quiz minimizes by scroll — predictions never use the
@@ -351,7 +354,7 @@ export function QuestionDockBar({
 			<button
 				type="button"
 				data-testid="teach-check-reveal"
-				onClick={onExpand}
+				onClick={event => onExpand(event.detail === 0 ? event.currentTarget : undefined)}
 				className="dock-variant flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/40"
 			>
 				<span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
@@ -373,7 +376,7 @@ export function QuestionDockBar({
 		<button
 			type="button"
 			data-testid="question-dock-bar"
-			onClick={onExpand}
+			onClick={event => onExpand(event.detail === 0 ? event.currentTarget : undefined)}
 			className="dock-variant flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm transition-colors hover:bg-accent/40"
 		>
 			<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -399,6 +402,7 @@ function QuestionDockForm({
 	input,
 	phase = "probe",
 	active,
+	claimAnswerFocus,
 	onSubmit,
 	onPrepareSubmission,
 	hasPendingInput,
@@ -625,6 +629,10 @@ function QuestionDockForm({
 	const otherInputRef = useRef<HTMLDivElement>(null);
 	const thinkingRef = useRef<HTMLDivElement>(null);
 	const answerRef = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const answer = answerRef.current;
+		if (active && answer && claimAnswerFocus?.(answer)) answer.focus({ preventScroll: true });
+	}, [active, claimAnswerFocus]);
 	// One row past the options is the trailing row: quiz → don't-know,
 	// ask → Other (a question never has both). Text mode (ask/explain)
 	// has no rows — the composer IS the answer surface.
