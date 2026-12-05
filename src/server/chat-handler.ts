@@ -1,13 +1,10 @@
 import type { Usage } from "@earendil-works/pi-ai";
-import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
 import { assertAntigravityPromptFits } from "../agent/antigravity/prompt-budget.ts";
 import { toAntigravityPromptBlocks } from "../agent/antigravity/transcript.ts";
 import {
 	createPracticeAgent,
 	createProberAgent,
 	createTeacherAgent,
-	conversationInstructions,
-	CONVERSATION_TOOL_NAMES,
 	type AgentBuildOptions,
 	type TeachingAgent,
 } from "../agent/teacher-agent.ts";
@@ -373,20 +370,7 @@ export async function handleChatInput(
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
-	const agentKind = record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teacher" : "prober";
 	let pluginContributions: AgentBuildOptions["pluginContributions"];
-	let pluginInstructions: readonly string[] = [];
-	if (conversation.provider === ANTIGRAVITY_PROVIDER && !buildAgent) {
-		try {
-			const factory = await getPluginAgentContributions();
-			// Use one snapshot for both byte preflight and the eventual Agent:
-			// plugin factories must not run twice just to measure instructions.
-			const snapshot = factory({ chatId, agent: agentKind }, CONVERSATION_TOOL_NAMES);
-			pluginInstructions = snapshot.instructions;
-			pluginContributions = (context, names) => context.agent === agentKind ? snapshot : factory(context, names);
-		} catch (error) { console.error("[plugins] Agent contributions unavailable:", error); }
-	}
-	const systemPromptText = conversationInstructions(agentKind, conversationEngine.model, effective.agent.prompts, pluginInstructions);
 	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher").length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
@@ -419,7 +403,6 @@ export async function handleChatInput(
 			includeReasoning: effective.compaction.includeReasoning,
 			thresholdTokens,
 			systemPromptTokens,
-			systemPromptText,
 			projectMessages: (current) => {
 				try {
 					if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") {
@@ -454,7 +437,7 @@ export async function handleChatInput(
 		},
 		chatId,
 	);
-	if (!buildAgent && conversation.provider !== ANTIGRAVITY_PROVIDER) {
+	if (!buildAgent) {
 		try { pluginContributions = await getPluginAgentContributions(); }
 		catch (error) {
 			// Plugin startup failures must not make the native lesson unusable.
@@ -714,7 +697,7 @@ export async function handleChatInput(
 			// cold requests after deciding whether a parked MCP call can continue.
 			if (conversation.provider === ANTIGRAVITY_PROVIDER && preparedSideIds.size > 0) {
 				const projected = toLlmMessages(messages);
-				try { assertAntigravityPromptFits(toAntigravityPromptBlocks(projected), getCurrentSystemPrompt(projected)); }
+				try { assertAntigravityPromptFits(toAntigravityPromptBlocks(projected)); }
 				catch (error) { pendingSideBudgetError = error instanceof Error ? error : new Error(String(error)); }
 			}
 			if (pendingSideBudgetError || (preparedSideIds.size > 0 && !fitsSideContext(messages as readonly LhMessage[]))) {
@@ -968,10 +951,6 @@ export async function handleChatInput(
 						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
 						const freshRecord = stores.chatStore.getChat(chatId);
 						if (!freshRecord) return null;
-						const freshKind = freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teacher" : "prober";
-						// A phase change needs a fresh plugin snapshot. Let the next
-						// preflight obtain it rather than budgeting the former role.
-						if (spec.provider === ANTIGRAVITY_PROVIDER && freshKind !== agentKind) return null;
 						return {
 							chatStore: stores.chatStore,
 							engine: kickEngine,
@@ -984,7 +963,6 @@ export async function handleChatInput(
 								catalogContextLimits().get(kickModelId),
 							),
 							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher").length / 4),
-							systemPromptText: conversationInstructions(freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teacher" : "prober", kickEngine.model, fresh.agent.prompts, pluginInstructions),
 						};
 					}, chatId);
 			},

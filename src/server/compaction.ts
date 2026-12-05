@@ -127,8 +127,6 @@ export interface CompactionDeps {
 	/** The composed system prompt's token estimate (chars/4) — the
 	 *  projection the provider actually receives starts with it. */
 	systemPromptTokens: number;
-	/** Exact composed prompt for Antigravity's separate transport byte budget. */
-	systemPromptText?: string;
 	/** Trigger against a prospective request without recording/summarizing
 	 * its new cargo. The cut and summary still use only saved history. */
 	projectMessages?: (record: ChatRecord) => readonly LhMessage[];
@@ -196,13 +194,13 @@ function isAntigravity(deps: CompactionDeps): boolean {
 	return deps.modelId.startsWith("antigravity:");
 }
 
-function antigravityContextBytes(messages: readonly LhMessage[], systemPrompt?: string): number {
-	return antigravityPromptBytes(toAntigravityPromptBlocks(toLlmMessages(messages)), systemPrompt);
+function antigravityContextBytes(messages: readonly LhMessage[]): number {
+	return antigravityPromptBytes(toAntigravityPromptBlocks(toLlmMessages(messages)));
 }
 
 function needsCompaction(deps: CompactionDeps, messages: readonly LhMessage[], tokens: number): boolean {
 	return tokens > deps.thresholdTokens || (isAntigravity(deps) &&
-		antigravityContextBytes(messages, deps.systemPromptText) > ANTIGRAVITY_MAX_PROMPT_BYTES);
+		antigravityContextBytes(messages) > ANTIGRAVITY_MAX_PROMPT_BYTES);
 }
 
 function withCompactionMarker(messages: LhMessage[], marker: LhMarkerMessage, end: number): LhMessage[] {
@@ -252,7 +250,7 @@ async function summarizeAntigravity(
 	do {
 		const prefix = summary ? `${instruction}\n\n[PRIOR SUMMARY]\n${summary}\n\n[NEXT TRANSCRIPT SECTION]\n` : `${instruction}\n\n`;
 		const promptStart = buildPrompt(prefix);
-		const capacity = ANTIGRAVITY_MAX_PROMPT_BYTES - antigravityPromptBytes([{ type: "text", text: promptStart }], SUMMARIZER_SYSTEM_PROMPT);
+		const capacity = ANTIGRAVITY_MAX_PROMPT_BYTES - antigravityPromptBytes([{ type: "text", text: promptStart }]);
 		let end = Math.min(start + capacity, source.length);
 		// UTF-8 continuation bytes cannot start the next section.
 		while (end > start && end < source.length && (source[end]! & 0xc0) === 0x80) end--;
@@ -260,8 +258,16 @@ async function summarizeAntigravity(
 			throw new Error("The Antigravity compaction prompt leaves no room for transcript text.");
 		}
 		const prompt = promptStart + source.toString("utf8", start, end);
-		assertAntigravityPromptFits([{ type: "text", text: prompt }], SUMMARIZER_SYSTEM_PROMPT);
+		assertAntigravityPromptFits([{ type: "text", text: prompt }]);
 		summary = (await summarize(prompt)).summary.trim();
+		const summaryBytes = Buffer.byteLength(summary, "utf8");
+		if (summaryBytes > maxSummaryBytes) {
+			const revision = buildPrompt(
+				`Revise the draft summary below. It is ${summaryBytes} UTF-8 bytes and must fit within ${maxSummaryBytes} UTF-8 bytes. Preserve every required section and reproduce the plan tree verbatim. Use concise wording and remove repetition while preserving learning evidence, exact identifiers, and pending work.\n\n[DRAFT SUMMARY]\n${summary}`,
+			);
+			assertAntigravityPromptFits([{ type: "text", text: revision }]);
+			summary = (await summarize(revision)).summary.trim();
+		}
 		if (!summary || Buffer.byteLength(summary, "utf8") > maxSummaryBytes) {
 			throw new Error("Antigravity returned an empty or oversized compaction summary.");
 		}
@@ -311,7 +317,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 			if (index <= Math.max(0, prevKept)) return 0;
 			const projectedTail = projectMarker(record, newCompactionMarker("", details(index)));
 			return Math.min(ANTIGRAVITY_MAX_SUMMARY_BYTES,
-				ANTIGRAVITY_MAX_PROMPT_BYTES - antigravityContextBytes(projectedTail, deps.systemPromptText));
+				ANTIGRAVITY_MAX_PROMPT_BYTES - antigravityContextBytes(projectedTail));
 		};
 		maxSummaryBytes = summaryBudget(cut);
 		if (maxSummaryBytes < ANTIGRAVITY_MAX_SUMMARY_BYTES && latest > cut) {
@@ -383,7 +389,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 		// matches compacting first and acting after (#518).
 		const current = deps.chatStore.getChat(chatId);
 		if (!current) throw new Error(`Chat not found: ${chatId}`);
-		if (antigravity && antigravityContextBytes(projectMarker(current, marker), deps.systemPromptText) > ANTIGRAVITY_MAX_PROMPT_BYTES) {
+		if (antigravity && antigravityContextBytes(projectMarker(current, marker)) > ANTIGRAVITY_MAX_PROMPT_BYTES) {
 			throw new Error("The compacted Antigravity request still exceeds its byte budget.");
 		}
 		deps.chatStore.saveMessages(chatId, withCompactionMarker(current.messages, marker, messages.length));

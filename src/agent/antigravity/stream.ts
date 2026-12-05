@@ -550,7 +550,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		const promptBlocks = toAntigravityPromptBlocks(input.context.messages);
 		// Only cold replay uses USER_REQUEST. Parked MCP continuations never
 		// enter start(), and must not be rejected against this text limit.
-		assertAntigravityPromptFits(promptBlocks, systemPrompt);
+		assertAntigravityPromptFits(promptBlocks);
 		registerActiveAntigravityProcess(this);
 		this.setSignal(input.options?.signal);
 		if (this.stopping) {
