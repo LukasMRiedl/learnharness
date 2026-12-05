@@ -82,8 +82,6 @@ test("per-session metadata survives JSON persistence, never borrows older report
 	assert.equal(contextLimitForModel("claude-code:opus", catalog, null), null, "no placeholder fallback");
 	assert.equal(contextLimitForModel("anthropic:fixture", catalog, window), 100000);
 	const antigravity = { ...first, provider: "antigravity", model: "fixture", cliContextWindow: 800_000 } as LhMessage;
-	catalog.set("antigravity:fixture", 1_000_000);
-	assert.equal(contextLimitForModel("antigravity:fixture", catalog, cliContextWindowOf([antigravity])), 800_000);
 	assert.equal(compactionThresholdForModel(undefined, { provider: "antigravity", id: "fixture" }, [antigravity], 1_000_000), 720_000);
 	assert.equal(contextLimitForModel(undefined, catalog, window), null);
 	assert.equal(formatContextMeasurement(42000, 200000), "42k / 200k");
@@ -98,7 +96,7 @@ test("per-session metadata survives JSON persistence, never borrows older report
 });
 
 test("CLI catalog limits remain unknown and cannot create a global denominator", () => {
-	const models = CLAUDE_CODE_MODELS.map(toModelDto);
+	const models = CLAUDE_CODE_MODELS.map(model => toModelDto(model));
 	assert(models.every((model) => model.contextWindow === null && model.maxTokens === null));
 	assert.equal(catalogLimits({ models }).size, 0);
 });

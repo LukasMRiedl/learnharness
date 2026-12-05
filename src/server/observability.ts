@@ -22,7 +22,7 @@
 import { extractionStatuses, type ExtractionPhase } from "../agent/subagents/extraction.ts";
 import { chatStore } from "../store/chats.ts";
 import { graphRevision } from "./graph.ts";
-import { catalogContextLimits } from "./model-catalog.ts";
+import { catalogDisplayContextLimits } from "./model-catalog.ts";
 import { listJobs } from "./jobs.ts";
 import { jobCost } from "./pricing.ts";
 import { pluginWorkerActivities, type PluginWorkerActivity } from "./plugin-worker-activity.ts";
@@ -80,9 +80,9 @@ export function activityFeed(): {
 	graphRevision: number;
 } {
 	const chats = new Map(chatStore.listChats().map((chat) => [chat.id, chat]));
-	let limits: ReturnType<typeof catalogContextLimits> | undefined;
+	let limits: ReturnType<typeof catalogDisplayContextLimits> | undefined;
 	const contextLimit = (job: Pick<JobRecord, "usage">) => job.usage
-		? ((limits ??= catalogContextLimits()).get(job.usage.model) ?? null)
+		? ((limits ??= catalogDisplayContextLimits()).get(job.usage.model) ?? null)
 		: null;
 	const jobs: ActivityJob[] = [];
 	for (const job of chats.size ? listJobs() : []) {

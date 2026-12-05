@@ -35,7 +35,10 @@ const {
 	discoverAntigravityModels,
 	hasCachedAntigravityModels,
 	readAntigravityModelsCache,
+	readAntigravityNativeContextLimits,
+	writeAntigravityModelsCache,
 } = await import("../src/agent/antigravity/models-discovery.ts");
+const { toPiAntigravityModel } = await import("../src/agent/antigravity/provider.ts");
 const {
 	antigravityModelsCachePath,
 	antigravityTokenFilePath,
@@ -89,6 +92,48 @@ test("buildThinkingConfigFromRawValues maps ACP values to 7-level map and handle
 	assert.equal(nonReasoning.reasoning, false);
 	assert.deepEqual(nonReasoning.supportedThinkingLevels, ["off"]);
 	assert.equal(nonReasoning.thinkingLevelMap.off, null);
+});
+
+test("native context limits survive rediscovery only for the same runtime and model IDs", async () => {
+	const runtime = fakeRuntime({ executablePath: process.execPath, args: [FAKE_ACP] });
+	const dataDir = path.join(testRoot, "native-context-limits");
+	const options = { dataDir, authFile: testAuthFile };
+	const discover = (activeRuntime: ResolvedAntigravityRuntime, ids: string[]) =>
+		discoverAntigravityModels(activeRuntime, {
+			...options,
+			env: {
+				...process.env,
+				FAKE_ACP_MODELS_JSON: JSON.stringify(ids.map((value) => ({ value, contextWindow: 1_048_576 }))),
+			},
+		});
+	const initial = await discover(runtime, ["neon", "removed", "invalid"]);
+	const values = new Map([["neon", 512_000], ["removed", 840_000], ["invalid", 3.5]]);
+	writeAntigravityModelsCache(
+		initial.models.map((model) => ({ ...model, nativeContextWindow: values.get(model.id) })),
+		{ dataDir, runtime },
+	);
+
+	assert.deepEqual(readAntigravityNativeContextLimits(runtime, options), new Map([["neon", 512_000], ["removed", 840_000]]));
+	assert.equal(readAntigravityNativeContextLimits(undefined, options).size, 0);
+	for (const mismatch of [
+		{ ...runtime, source: "custom" as const },
+		{ ...runtime, kind: "cli" as const },
+		{ ...runtime, executablePath: FAKE_ACP },
+		{ ...runtime, version: "2.0.0" },
+	]) {
+		assert.equal(readAntigravityNativeContextLimits(mismatch, options).size, 0);
+	}
+
+	const refreshed = await discover(runtime, ["neon", "new", "invalid"]);
+	const neon = refreshed.models.find((model) => model.id === "neon")!;
+	assert.equal(neon.nativeContextWindow, 512_000);
+	assert.deepEqual(toPiAntigravityModel(neon), toPiAntigravityModel(initial.models.find((model) => model.id === "neon")!));
+	assert.deepEqual(readAntigravityNativeContextLimits(runtime, options), new Map([["neon", 512_000]]));
+
+	const upgradedRuntime = { ...runtime, version: "2.0.0" };
+	const upgraded = await discover(upgradedRuntime, ["neon"]);
+	assert.equal(upgraded.models[0]?.nativeContextWindow, undefined);
+	assert.equal(readAntigravityNativeContextLimits(upgradedRuntime, options).size, 0);
 });
 
 test("discoverAntigravityModels probes session/new + per-model setConfigOption and falls back cleanly on timeout or error", async () => {
@@ -206,7 +251,7 @@ test("model catalog surfaces Antigravity only when all 4 readiness gates hold, n
 	const proDto = toModelDto(proPi);
 	const flashDto = toModelDto(flashPi);
 	assert.equal(proDto.cost, null);
-	assert.equal(proDto.contextWindow, 1000000);
+	assert.equal(proDto.contextWindow, null, "explicit choice metadata alone does not establish a native limit");
 	assert.equal(flashDto.cost, null);
 	assert.equal(flashDto.contextWindow, null, "unknown contextWindow must project as null, never a guessed fallback");
 	assert.equal(flashDto.maxTokens, null);
@@ -936,7 +981,7 @@ test("installAntigravityProviderSource (AGY-001B P2) suppresses usage_update-inf
 		writeSettings({ version: 1, antigravity: { enabled: true } });
 		installAntigravityProviderSource();
 
-		// 1) Under matching managed 1.4.5 runtime: both inferred and explicit limits publish
+		// 1) Under matching managed 1.4.5 runtime, both window values remain available to request budgets.
 		const managedCatalog = modelCatalog();
 		const managedInferredDto = managedCatalog.models.find(
 			(m) => m.provider === ANTIGRAVITY_PROVIDER && m.id === "model-inferred",
@@ -944,8 +989,8 @@ test("installAntigravityProviderSource (AGY-001B P2) suppresses usage_update-inf
 		const managedExplicitDto = managedCatalog.models.find(
 			(m) => m.provider === ANTIGRAVITY_PROVIDER && m.id === "model-explicit",
 		);
-		assert.equal(managedInferredDto?.contextWindow, 1048576);
-		assert.equal(managedExplicitDto?.contextWindow, 500000);
+		assert.equal(managedInferredDto?.contextWindow, null);
+		assert.equal(managedExplicitDto?.contextWindow, null);
 		const managedLimits = catalogContextLimits();
 		assert.equal(managedLimits.get(`${ANTIGRAVITY_PROVIDER}:model-inferred`), 1048576);
 		assert.equal(managedLimits.get(`${ANTIGRAVITY_PROVIDER}:model-explicit`), 500000);
@@ -966,12 +1011,12 @@ test("installAntigravityProviderSource (AGY-001B P2) suppresses usage_update-inf
 		assert.equal(
 			customInferredDto?.contextWindow,
 			null,
-			"usage_update-inferred contextWindow must be suppressed when active runtime mismatches cache runtime",
+			"usage_update does not establish a native limit",
 		);
 		assert.equal(
 			customExplicitDto?.contextWindow,
-			500000,
-			"explicit choice metadata contextWindow must remain intact across runtime switches",
+			null,
+			"explicit choice metadata alone does not establish a native limit",
 		);
 		const customLimits = catalogContextLimits();
 		assert.equal(customLimits.has(`${ANTIGRAVITY_PROVIDER}:model-inferred`), false);

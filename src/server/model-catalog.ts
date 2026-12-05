@@ -54,7 +54,7 @@ import type {
 } from "../core/contracts/models.ts";
 import type { EffectiveModelSpec, EffectiveSlot } from "../core/settings-resolution.ts";
 import { AUTH_PROVIDER_KEYS, CUSTOM_PROVIDER } from "../core/auth-keys.ts";
-import { antigravityAvailable } from "./antigravity-provider.ts";
+import { antigravityAvailable, antigravityNativeContextLimits } from "./antigravity-provider.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
@@ -178,8 +178,22 @@ function keyedProviderIds(): Set<string> {
 	return new Set(catalogProviders().filter((p) => p.keyPresent).map((p) => p.id));
 }
 
+function keyedCatalogModels(keyed: ReadonlySet<string>): Model<Api>[] {
+	const registry = piModels();
+	return registry.getProviders()
+		.filter((provider) => keyed.has(provider.id))
+		.flatMap((provider) => registry.getModels(provider.id));
+}
+
+function displayContextWindow(model: Model<Api>, nativeContextWindow?: number): number | null {
+	// ACP usage_update.size is nominal; it can exceed the native connection limit.
+	return model.provider === ANTIGRAVITY_PROVIDER
+		? nativeContextWindow ?? null
+		: contextWindowForModel(`${model.provider}:${model.id}`, model.contextWindow) ?? null;
+}
+
 /** Project one catalog model to the client DTO. */
-export function toModelDto(model: Model<Api>): ModelDto {
+export function toModelDto(model: Model<Api>, options: { nativeContextWindow?: number } = {}): ModelDto {
 	const isClaudeCode = model.provider === CLAUDE_CODE_PROVIDER;
 	const isAntigravity = model.provider === ANTIGRAVITY_PROVIDER;
 	return {
@@ -195,7 +209,7 @@ export function toModelDto(model: Model<Api>): ModelDto {
 			cacheRead: model.cost.cacheRead,
 			cacheWrite: model.cost.cacheWrite,
 		},
-		contextWindow: contextWindowForModel(`${model.provider}:${model.id}`, model.contextWindow) ?? null,
+		contextWindow: displayContextWindow(model, options.nativeContextWindow),
 		maxTokens: isClaudeCode
 			? null
 			: isAntigravity
@@ -204,14 +218,8 @@ export function toModelDto(model: Model<Api>): ModelDto {
 	};
 }
 
-/** The live-limits index (context-meter amendment, owner 2026-09-23):
- *  provider:id → contextWindow from pi's catalog, over the SAME keyed
- *  providers the picker federates. Native CLI aliases are excluded:
- *  only a session-specific CLI report can provide their denominator.
- *  For other models the stats-bar join holds /api/models' copy,
- *  and the activity feed (observability.ts) resolves job limits
- *  server-side through this. No hardcoded fallback exists anywhere:
- *  a model missing here reads limit-null (usage-only, honest render). */
+/** Catalog windows for request budgets, over the keyed providers.
+ *  Claude Code supplies its effective capacity through session reports. */
 export function catalogContextLimits(): Map<string, number> {
 	const keyed = keyedProviderIds();
 	const index = new Map<string, number>();
@@ -234,13 +242,11 @@ export function catalogContextLimits(): Map<string, number> {
  *  pins (the settings UI's per-role default captions). */
 export function modelCatalog(): ModelCatalogResponse {
 	const keyed = keyedProviderIds();
-	const models = piModels()
-		.getProviders()
-		.filter((p) => keyed.has(p.id))
-		.flatMap((p) => piModels().getModels(p.id))
-		.map(toModelDto)
+	const nativeLimits = keyed.has(ANTIGRAVITY_PROVIDER) ? antigravityNativeContextLimits() : new Map<string, number>();
+	const models = keyedCatalogModels(keyed)
+		.map(model => toModelDto(model, { nativeContextWindow: nativeLimits.get(model.id) }))
 		.sort((a, b) => (a.provider === b.provider ? a.id.localeCompare(b.id) : a.provider.localeCompare(b.provider)))
-		.concat([...chatGPTModels(), ...nativeSubscriptionModels()].map(toModelDto));
+		.concat([...chatGPTModels(), ...nativeSubscriptionModels()].map(model => toModelDto(model)));
 	return {
 		models,
 		defaults: catalogDefaults(),
@@ -248,6 +254,18 @@ export function modelCatalog(): ModelCatalogResponse {
 		slots: catalogSlots(),
 		providers: catalogProviders(),
 	};
+}
+
+/** Presentation counterpart of catalogContextLimits; never used for request budgets. */
+export function catalogDisplayContextLimits(): Map<string, number> {
+	const keyed = keyedProviderIds();
+	const nativeLimits = keyed.has(ANTIGRAVITY_PROVIDER) ? antigravityNativeContextLimits() : new Map<string, number>();
+	const limits = new Map<string, number>();
+	for (const model of [...keyedCatalogModels(keyed), ...chatGPTModels(), ...nativeSubscriptionModels()]) {
+		const window = displayContextWindow(model, nativeLimits.get(model.id));
+		if (window !== null) limits.set(`${model.provider}:${model.id}`, window);
+	}
+	return limits;
 }
 
 /** One validated outcome for a settings write. */

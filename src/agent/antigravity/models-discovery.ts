@@ -47,6 +47,8 @@ export interface DiscoveredAntigravityModel {
 	input: ("text" | "image")[];
 	contextWindow: number | null;
 	contextWindowSource?: AntigravityContextWindowSource;
+	/** Verified native generation limit (max_context_tokens) for this runtime. */
+	nativeContextWindow?: number;
 	maxTokens: number | null;
 }
 
@@ -398,6 +400,7 @@ function sanitizeCachedModel(raw: unknown): DiscoveredAntigravityModel | null {
 		contextWindow !== null && (raw.contextWindowSource === "explicit" || raw.contextWindowSource === "usage_update")
 			? raw.contextWindowSource
 			: undefined;
+	const nativeContextWindow = raw.nativeContextWindow;
 
 	return {
 		id,
@@ -408,6 +411,7 @@ function sanitizeCachedModel(raw: unknown): DiscoveredAntigravityModel | null {
 		input: [...inputSet],
 		contextWindow,
 		...(contextWindowSource ? { contextWindowSource } : {}),
+		...(isPositiveInteger(nativeContextWindow) && Number.isSafeInteger(nativeContextWindow) ? { nativeContextWindow } : {}),
 		maxTokens: isPositiveInteger(raw.maxTokens) ? raw.maxTokens : null,
 	};
 }
@@ -431,6 +435,23 @@ export function readAntigravityModelsCache(
 	} catch {
 		return null;
 	}
+}
+
+export function readAntigravityNativeContextLimits(
+	runtime: AntigravityModelsCacheRuntime | null | undefined,
+	options: { dataDir?: string; env?: Record<string, string | undefined> } = {},
+): Map<string, number> {
+	const limits = new Map<string, number>();
+	if (!runtime) return limits;
+	const cache = readAntigravityModelsCache(options);
+	const cachedRuntime = cache?.runtime;
+	if (!cache || !cachedRuntime ||
+		cachedRuntime.source !== runtime.source || cachedRuntime.kind !== runtime.kind ||
+		cachedRuntime.version !== runtime.version || cachedRuntime.executablePath !== runtime.executablePath) return limits;
+	for (const model of cache.models) {
+		if (model.nativeContextWindow !== undefined) limits.set(model.id, model.nativeContextWindow);
+	}
+	return limits;
 }
 
 export function hasCachedAntigravityModels(
@@ -805,16 +826,13 @@ export async function discoverAntigravityModels(
 			taintForOutOfOrderUsage();
 		}
 
-		return writeAntigravityModelsCache(discovered, {
-			dataDir: options.dataDir,
-			env: baseEnv,
-			runtime: {
-				source: runtime.source,
-				kind: runtime.kind,
-				version: runtime.version,
-				executablePath: runtime.executablePath,
-			},
-		});
+		const cacheOptions = { dataDir: options.dataDir, env: baseEnv };
+		const nativeLimits = readAntigravityNativeContextLimits(runtime, cacheOptions);
+		for (const model of discovered) {
+			const limit = nativeLimits.get(model.id);
+			if (limit !== undefined) model.nativeContextWindow = limit;
+		}
+		return writeAntigravityModelsCache(discovered, { ...cacheOptions, runtime });
 	} finally {
 		await client.close({ stdoutDrainMs: options.stdoutDrainMs }).catch(() => {});
 		fs.rmSync(runDir, { recursive: true, force: true });
