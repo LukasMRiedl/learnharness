@@ -36,6 +36,7 @@ import { collectPeerGarbage, createPeerSync, emptyPeerState, isPeerSyncId, keysF
 import { DEFAULT_SYNC_TOGGLES, classifySyncPath, inSyncScope } from "../sync/scope.ts";
 import { cleanSyncName, generateDeviceKey, HostKeyMismatchError, isSyncId, MAIN_SYNC_DEFAULT_NAME, MAIN_SYNC_ID, newSyncId, SftpEndpoint, type DeviceRecord, type SessionLock, type SyncSummary } from "../sync/sftp.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
+import { compactionInFlight } from "./compaction.ts";
 import { announceHosting, forgetSyncKey, recallSyncKey, rememberSyncKey } from "./sync-secrets.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 
@@ -164,6 +165,7 @@ class DeviceSyncService {
 	private cycling: Promise<void> | null = null;
 	private again = false;
 	private heartbeats = new Map<string, ReturnType<typeof setInterval>>();
+	private lockUpdates: Promise<void> = Promise.resolve();
 	private local = new FsLocalSide(PATHS.data, () => this.state.toggles);
 	private base = new FsBaseSide(BASE_DIR());
 	private pendingJoin: JoinChoice | null = null;
@@ -175,8 +177,13 @@ class DeviceSyncService {
 
 	constructor() {
 		subscribe((event) => {
-			if (event.type === "turn-started") void this.lockSession(event.chatId);
-			if (event.type === "turn-settled") { void this.unlockSession(event.chatId); this.schedule(500); }
+			if (event.type === "turn-started" || event.type === "turn-settled" || event.type === "compaction-changed") {
+				const { chatId } = event;
+				this.queueLockUpdate(async () => {
+					if (isTurnRunning(chatId) || compactionInFlight(chatId)) await this.lockSession(chatId);
+					else { await this.unlockSession(chatId); this.schedule(500); }
+				});
+			}
 		});
 		if (this.state.host.enabled) void this.startHost();
 		if (this.state.enabled && this.state.endpoint && this.state.joined) this.start();
@@ -607,6 +614,11 @@ class DeviceSyncService {
 		return this.cycling;
 	}
 
+	/** A session writer with a local hold can drain a cycle that sampled older holds. */
+	async waitForCurrentCycle(): Promise<void> {
+		await this.cycling?.catch(() => undefined);
+	}
+
 	/** First sync with an endpoint: a full local backup, and the set-aside choice. */
 	private firstSyncSafety(): void {
 		const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -743,12 +755,14 @@ class DeviceSyncService {
 		}
 	}
 
-	/** A session running a turn HERE never takes remote changes mid-turn. */
+	/** Defer remote changes while this device is writing a session. */
 	private runningChatHolds(): SyncConflict[] {
 		const holds: SyncConflict[] = [];
 		try {
 			for (const name of fs.readdirSync(PATHS.chats)) {
-				if (name.endsWith(".json") && isTurnRunning(name.slice(0, -5))) holds.push({ id: `running:${name}`, rel: `chats/${name}`, detectedAt: "" });
+				if (!name.endsWith(".json")) continue;
+				const id = name.slice(0, -5);
+				if (isTurnRunning(id) || compactionInFlight(id)) holds.push({ id: `running:${name}`, rel: `chats/${name}`, detectedAt: "" });
 			}
 		} catch { /* no chats yet */ }
 		return holds;
@@ -865,6 +879,11 @@ class DeviceSyncService {
 	}
 
 	/* ── session locks ── */
+	/** Preserve write/remove order when a turn hands off to compaction. */
+	private queueLockUpdate(update: () => Promise<void>): void {
+		this.lockUpdates = this.lockUpdates.then(update).catch(() => undefined);
+	}
+
 	private async writeLocks(): Promise<void> {
 		if (!this.state.enabled) return;
 		const expiresAt = new Date(Date.now() + LOCK_TTL_MS).toISOString();
@@ -878,21 +897,25 @@ class DeviceSyncService {
 		if (!this.state.enabled) return;
 		if (this.isPeer()) {
 			if (!this.peer) return;
-			if (!this.heartbeats.has(chatId)) this.heartbeats.set(chatId, setInterval(() => void this.writeLocks(), LOCK_TTL_MS / 3));
+			if (!this.heartbeats.has(chatId)) this.heartbeats.set(chatId, setInterval(() => this.queueLockUpdate(() => this.writeLocks()), LOCK_TTL_MS / 3));
 			await this.writeLocks();
 			return;
 		}
 		if (!this.endpoint) return;
-		const write = () => this.endpoint?.writeSessionLock({ chatId, deviceId: this.state.deviceId, deviceName: this.state.deviceName, expiresAt: new Date(Date.now() + LOCK_TTL_MS).toISOString() }).catch(() => undefined);
+		const write = async () => {
+			if (!this.heartbeats.has(chatId)) return;
+			await this.endpoint?.writeSessionLock({ chatId, deviceId: this.state.deviceId, deviceName: this.state.deviceName, expiresAt: new Date(Date.now() + LOCK_TTL_MS).toISOString() }).catch(() => undefined);
+		};
+		if (!this.heartbeats.has(chatId)) this.heartbeats.set(chatId, setInterval(() => this.queueLockUpdate(write), LOCK_TTL_MS / 3));
 		await write();
-		if (!this.heartbeats.has(chatId)) this.heartbeats.set(chatId, setInterval(() => void write(), LOCK_TTL_MS / 3));
 	}
 	private async unlockSession(chatId: string): Promise<void> {
 		const beat = this.heartbeats.get(chatId);
-		if (beat) clearInterval(beat);
+		if (!beat) return;
+		clearInterval(beat);
 		this.heartbeats.delete(chatId);
 		if (this.isPeer()) { await this.writeLocks(); return; }
-		await this.endpoint?.removeSessionLock(chatId).catch(() => undefined);
+		await this.endpoint?.removeSessionLock(chatId, this.state.deviceId).catch(() => undefined);
 	}
 }
 

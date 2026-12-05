@@ -265,7 +265,10 @@ export class SftpEndpoint implements RemoteSide {
 	releaseCycleLock() { return this.removeRaw(`${this.root}/.cycle-lock`); }
 
 	async writeSessionLock(lock: SessionLock): Promise<void> { await this.writeJson(`${this.root}/locks/${lock.chatId}.json`, lock); }
-	removeSessionLock(chatId: string) { return this.removeRaw(`${this.root}/locks/${chatId}.json`); }
+	async removeSessionLock(chatId: string, deviceId: string): Promise<void> {
+		const path = `${this.root}/locks/${chatId}.json`;
+		if ((await this.readJson<SessionLock>(path))?.deviceId === deviceId) await this.removeRaw(path);
+	}
 	async listSessionLocks(): Promise<SessionLock[]> {
 		const out: SessionLock[] = [];
 		for (const name of await this.listDir(`${this.root}/locks`)) {
