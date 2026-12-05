@@ -2653,7 +2653,6 @@ function SessionSidePlan({ messages, hidden, onOpen }: {
 			{wide && !hidden && (
 				<button type="button" aria-label="Open the full plan" onClick={onOpen}
 					className="block w-full cursor-pointer rounded-sm text-left focus-visible:outline-primary">
-					<span className="lh-plan-title mb-2 block font-ui font-medium text-muted-foreground">Plan</span>
 					<PlanMarginalia messages={messages} />
 				</button>
 			)}
