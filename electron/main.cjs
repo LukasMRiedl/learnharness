@@ -422,7 +422,7 @@ function createWindow(url, beforeLoad) {
 	trustedAppWindows.add(win);
 	win.once("closed", () => trustedAppWindows.delete(win));
 	const allowedOrigin = () => new URL(url).origin;
-	// Deny-by-default; the ONLY grants are media (mic/STT groundwork) and
+	// Deny-by-default; grants include media (mic/STT groundwork) and
 	// clipboard-sanitized-write — the copy affordances in the transcript
 	// (md-blocks copy corners) call navigator.clipboard.writeText(), which
 	// Chromium only honors with that permission (chrome-melt tweaks wave,
@@ -430,15 +430,17 @@ function createWindow(url, beforeLoad) {
 	// loopback-origin only — Electron's default is auto-approve-everything,
 	// and we do not ship that.
 	// "local-fonts": the appearance section's reading-font picker (2026-09-26).
+	// The plan can request fullscreen from the app's top-level document.
 	const allowedPermissions = new Set(["media", "clipboard-sanitized-write", "local-fonts"]);
-	const fromOwnOrigin = (origin, permission) =>
-		origin === allowedOrigin() && allowedPermissions.has(permission);
-	session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+	const fromOwnOrigin = (origin, permission, contents, isMainFrame) =>
+		origin === allowedOrigin() && (allowedPermissions.has(permission) ||
+			(permission === "fullscreen" && isMainFrame && contents === win.webContents));
+	session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
 		const requestOrigin = details.requestingUrl ? new URL(details.requestingUrl).origin : null;
-		callback(fromOwnOrigin(requestOrigin, permission));
+		callback(fromOwnOrigin(requestOrigin, permission, contents, details.isMainFrame));
 	});
-	session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => {
-		return fromOwnOrigin(origin, permission);
+	session.defaultSession.setPermissionCheckHandler((contents, permission, origin, details) => {
+		return fromOwnOrigin(origin, permission, contents, details.isMainFrame);
 	});
 
 	win.webContents.on("will-navigate", (event, target) => {

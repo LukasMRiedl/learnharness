@@ -5,9 +5,9 @@ import {
 	useSyncExternalStore, type ReactNode, type RefObject,
 } from "react";
 
-import { capturePluginQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
+import { capturePluginQuestionKey, composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 
-export type LayerKind = "modal" | "popup" | "view";
+export type LayerKind = "modal" | "popup" | "view" | "panel";
 export type CloseReason = "escape" | "backdrop" | "outside" | "return-to" | "action" | "dismiss";
 export type CloseOutcome = "closed" | "blocked" | "handled-without-close" | "pending";
 export type LayerId = string;
@@ -158,6 +158,8 @@ export function createInteractionLayers() {
 		return !modal || belongsTo(id, modal.id);
 	};
 	const top = () => [...layers].reverse().find(layer => eligible(layer.id)) ?? null;
+	// Floating panels own dismissal while sharing the page's input controls.
+	const topBlocking = () => [...layers].reverse().find(layer => layer.kind !== "panel" && eligible(layer.id)) ?? null;
 	const ownerOf = (element: Element | null): InteractionLayer | null => {
 		for (let node = element; node; node = node.parentElement) {
 			const layer = [...layers].reverse().find(candidate => candidate.rootRef.current === node);
@@ -171,7 +173,7 @@ export function createInteractionLayers() {
 		if (owner && !eligible(owner.id)) return false;
 		const modal = activeModal();
 		if (modal && !(owner && belongsTo(owner.id, modal.id))) return false;
-		const foreground = top();
+		const foreground = topBlocking();
 		// A popup owns explicit keyboard actions while open; covered fields
 		// in its otherwise-active modal must not receive global commands.
 		if (foreground?.kind === "popup" && !(owner && belongsTo(owner.id, foreground.id))) return false;
@@ -206,6 +208,7 @@ export function createInteractionLayers() {
 		observeFocus() { focusRevision++; },
 		getLayer: get,
 		getTopLayer: top,
+		getTopBlockingLayer: topBlocking,
 		getActiveModal: activeModal,
 		belongsTo,
 		ownerOf,
@@ -357,8 +360,16 @@ export function createInteractionLayers() {
 		captureKeyDown(event: KeyboardEvent) {
 			// Observe original ownership for action shortcuts too: a leaf closing
 			// a foreground must not expose the background to the same key.
-			snapshotEscape(event);
-			capturePluginQuestionKey(event);
+			const snapshot = snapshotEscape(event);
+			// A floating panel dismisses before the shared page's field shortcuts.
+			if (event.key === "Escape" && snapshot.owner?.kind === "panel" && !composingQuestionKey(event)) {
+				if (store.dispatchEscape(event) !== null) event.stopPropagation();
+				return;
+			}
+			// Sheet editing must not trigger the global plugin-question submit.
+			if (!(event.key === "Enter" && event.target instanceof Element && ownerOf(event.target)?.kind === "panel")) {
+				capturePluginQuestionKey(event);
+			}
 			if (event.key === "Tab") event.preventDefault();
 		},
 		getEventOwner(event: KeyEvent): InteractionLayer | null { return snapshotEscape(event).owner; },

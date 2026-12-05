@@ -225,6 +225,15 @@ body {
 }
 .lh-reading-sheet .lh-transcript-column { max-width: none; }
 
+/* The portaled stats panel follows its trigger across the reading layout. */
+.lh-stats-detail {
+	--lh-stats-detail-width: min(18rem, calc(100dvw - 1rem));
+	position: fixed;
+	bottom: anchor(top);
+	left: clamp(0.5rem, calc(anchor(center) - var(--lh-stats-detail-width) / 2), calc(100dvw - var(--lh-stats-detail-width) - 0.5rem));
+	width: var(--lh-stats-detail-width);
+}
+
 /* Set the session layout once per toggle. Only move the fixed-width panel. */
 body:has(.lh-reading-layout) aside.sidebar-motion {
 	overflow: visible;
@@ -333,6 +342,16 @@ body:has(.lh-reading-layout) aside[aria-hidden="true"] > .lh-sidebar-panel {
 		box-shadow: 0 6px 32px rgb(0 0 0 / 14%);
 	}
 	[data-session-surface]:has(.lh-session-plan) [data-testid="plan-chip"] { display: none; }
+}
+.lh-plan-popup:fullscreen {
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	border-radius: 0;
+	background: var(--background);
+	box-shadow: none;
+	backdrop-filter: none;
 }
 /* At smaller sizes the navigation opens as a drawer and the two header
    groups share a row above the page. Allow a second row on portrait screens. */
