@@ -3,15 +3,13 @@
 /**
  * CHEAT SHEET (owner, 2026-11-26): a session's own markdown sheet, built
  * from the teacher's answers ("+" / "Add to cheat sheet") and edited by
- * hand. It replaces the session view; "Back to session" returns. Rendered
- * like the chat's messages; Edit switches to plain markdown (autosaved).
+ * hand. Rendered like the chat's messages; Edit switches to plain markdown (autosaved).
  * Exports: PDF (light, desktop app), Word, Markdown, plain text.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import { ArrowLeft, Download, NotebookPen } from "lucide-react";
+import { Download, NotebookPen } from "lucide-react";
 import { MessageResponse } from "@/components/ai-elements/message";
-import { TopBar } from "@/components/top-bar";
+import { SessionViewOverlay } from "@/components/session-view-overlay";
 import { Button } from "@/components/ui/button";
 import { cheatSheetFileName } from "@/src/core";
 
@@ -23,8 +21,7 @@ const EXPORTS = [
 	{ id: "txt", label: "Plain text (.txt)" },
 ] as const;
 
-export function CheatSheet({ chatId, title }: { chatId: string; title: string }) {
-	const router = useRouter();
+export function CheatSheet({ chatId, title, onClose }: { chatId: string; title: string; onClose: () => void }) {
 	const api = `/api/chats/${encodeURIComponent(chatId)}/cheatsheet`;
 	const [markdown, setMarkdown] = useState<string | null>(null);
 	const [editing, setEditing] = useState(false);
@@ -34,6 +31,8 @@ export function CheatSheet({ chatId, title }: { chatId: string; title: string })
 	const [notice, setNotice] = useState("");
 	const latest = useRef("");
 	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const pendingSave = useRef<Promise<boolean> | null>(null);
+	const closing = useRef(false);
 
 	useEffect(() => {
 		let live = true;
@@ -45,22 +44,45 @@ export function CheatSheet({ chatId, title }: { chatId: string; title: string })
 		return () => { live = false; };
 	}, [api]);
 
-	const flush = useCallback(async () => {
+	const flush = useCallback(() => {
 		if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+		const markdown = latest.current;
 		setSave("saving");
-		try {
-			const res = await fetch(api, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ markdown: latest.current }) });
-			if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Save failed (${res.status})`);
-			setSave("saved"); setError("");
-		} catch (err) { setSave("error"); setError((err as Error).message); }
+		const write = (pendingSave.current ?? Promise.resolve()).then(async () => {
+			try {
+				const res = await fetch(api, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ markdown }) });
+				if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Save failed (${res.status})`);
+				if (markdown === latest.current) { setSave("saved"); setError(""); }
+				return true;
+			} catch (err) {
+				setSave("error"); setError((err as Error).message);
+				return false;
+			}
+		});
+		pendingSave.current = write;
+		void write.then(() => { if (pendingSave.current === write) pendingSave.current = null; });
+		return write;
 	}, [api]);
 	// Leaving with unsaved edits still saves them.
 	useEffect(() => () => { if (timer.current) { clearTimeout(timer.current); void fetch(api, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ markdown: latest.current }), keepalive: true }); } }, [api]);
 
 	const edit = (next: string) => {
+		if (closing.current) return;
 		latest.current = next; setMarkdown(next); setSave("unsaved");
 		if (timer.current) clearTimeout(timer.current);
 		timer.current = setTimeout(() => void flush(), 800);
+	};
+
+	const close = () => {
+		if (closing.current) return "pending";
+		const saving = timer.current || (markdown !== null && save === "error") ? flush() : pendingSave.current;
+		if (!saving) { onClose(); return "closed"; }
+		closing.current = true;
+		void saving.then(saved => {
+			closing.current = false;
+			if (saved) onClose();
+		});
+		return "pending";
 	};
 
 	const exportAs = async (format: (typeof EXPORTS)[number]["id"]) => {
@@ -100,19 +122,13 @@ export function CheatSheet({ chatId, title }: { chatId: string; title: string })
 	}, [editing]);
 
 	const saveLabel = save === "saving" ? "Saving…" : save === "unsaved" ? "Unsaved" : save === "error" ? "Not saved" : "Saved";
-	// The same frame as a session (owner, 2026-11-26): exactly one screen
-	// high, so only the sheet scrolls; the sidebar and top bar stay put.
-	return <div data-testid="cheat-sheet" className="flex h-dvh"><div className="flex min-w-0 flex-1 flex-col">
-		<TopBar>
-			<div className="flex min-w-0 flex-1 items-center gap-3">
-				<NotebookPen aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-				<h1 className="min-w-0 truncate font-title text-2xl tracking-tight">{title} <span className="text-muted-foreground">· Cheat sheet</span></h1>
-			</div>
-			<div className="lh-no-drag flex shrink-0 items-center gap-2">
-				{markdown !== null && <span data-testid="cheat-sheet-save" className="font-ui text-xs text-muted-foreground">{saveLabel}</span>}
-				<Button type="button" variant="outline" size="sm" data-testid="cheat-sheet-back" onClick={() => router.push(`/chat/${encodeURIComponent(chatId)}`)}>
-					<ArrowLeft aria-hidden="true" className="size-3.5" />Back to session
-				</Button>
+	return <SessionViewOverlay letterSheet label="Cheat sheet" testId="cheat-sheet-popup" onClose={close} title={<>
+		<div className="flex min-w-0 flex-1 items-center gap-2">
+			<NotebookPen aria-hidden="true" className="size-4 shrink-0 text-muted-foreground max-sm:hidden" />
+			<h1 className="lh-plan-title min-w-0 truncate font-ui font-medium">Cheat sheet</h1>
+		</div>
+		<div className="lh-no-drag flex shrink-0 items-center gap-2">
+				{markdown !== null && <span data-testid="cheat-sheet-save" className="font-ui text-xs text-muted-foreground max-sm:sr-only">{saveLabel}</span>}
 				<Button type="button" variant={editing ? "default" : "outline"} size="sm" data-testid="cheat-sheet-edit" disabled={markdown === null}
 					onClick={() => { if (editing) void flush(); keepPlace(); setEditing(!editing); }}>{editing ? "Done" : "Edit"}</Button>
 				<div className="relative">
@@ -124,11 +140,11 @@ export function CheatSheet({ chatId, title }: { chatId: string; title: string })
 							className="block w-full rounded-sm px-2 py-1.5 text-left font-ui text-xs hover:bg-accent" onClick={() => void exportAs(item.id)}>{item.label}</button>)}
 					</div>}
 				</div>
-			</div>
-		</TopBar>
+		</div>
+	</>}>
 		{(error || notice) && <p role={error ? "alert" : "status"} className={`lh-transcript-column mx-auto w-full px-6 pt-3 text-xs ${error ? "text-destructive" : "text-muted-foreground"}`}>{error || notice}</p>}
-		<div ref={scrollRef} data-cheat-sheet-scroll="" className="min-h-0 flex-1 overflow-y-auto">
-			<div className="lh-transcript-column mx-auto w-full px-6 py-6">
+		<div ref={scrollRef} data-cheat-sheet-scroll="" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+			<div className="px-1 py-2">
 				{markdown === null ? (!error && <p className="text-sm text-muted-foreground">Opening…</p>)
 					: editing ? <MarkdownSource value={markdown} onChange={edit} />
 					: markdown.trim() ? <div data-testid="cheat-sheet-view"><MessageResponse>{markdown}</MessageResponse></div>
@@ -137,7 +153,7 @@ export function CheatSheet({ chatId, title }: { chatId: string; title: string })
 						</div>}
 			</div>
 		</div>
-	</div></div>;
+	</SessionViewOverlay>;
 }
 
 /** Edit mode (owner, 2026-11-26): the same page and column, no box: only

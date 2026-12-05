@@ -1,0 +1,114 @@
+"use client";
+
+import { useEffect, useRef, type ReactNode } from "react";
+
+const proseLine = "p, li, h1, h2, h3, h4, h5, h6";
+const separateRow = "pre, table, figure, button, [role='button'], [hidden], [aria-hidden='true'], [data-streamdown='table'], [data-testid='math-display']";
+type Edge = "start" | "end";
+
+function lineSlot(row: Element, source: Element | null, edge: Edge) {
+	const button = row.firstElementChild;
+	let prose = source;
+	while (prose && !prose.matches(separateRow) && !prose.matches(proseLine)) {
+		prose = edge === "start" ? prose.firstElementChild : prose.lastElementChild;
+	}
+	if (!source || !button || !prose?.matches(proseLine)) return null;
+	const range = row.ownerDocument.createRange();
+	range.selectNodeContents(prose);
+	const ink = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0);
+	const line = ink.reduce<DOMRect | null>((best, rect) =>
+		!best || (edge === "start" ? rect.top < best.top : rect.bottom > best.bottom) ? rect : best, null);
+	if (!line) return null;
+	const bounds = source.getBoundingClientRect();
+	const size = button.getBoundingClientRect();
+	if (size.height > bounds.height) return null;
+	const top = Math.max(bounds.top, Math.min(bounds.bottom - size.height, (line.top + line.bottom - size.height) / 2));
+	const bottom = top + size.height;
+	const rowRight = row.getBoundingClientRect().right;
+	const paddingRight = Number.parseFloat(getComputedStyle(source).paddingRight) || 0;
+	const right = Math.min(rowRight, bounds.right - paddingRight);
+	const minLeft = ink.reduce((left, rect) =>
+		rect.bottom > top && rect.top < bottom ? Math.max(left, rect.right + 6) : left,
+		prose.getBoundingClientRect().left);
+	const offset = edge === "start" ? top - bounds.top : bounds.bottom - bottom;
+	return { rowRight, right, minLeft, width: size.width, top, bottom, offset };
+}
+
+function placeLineAction(row: HTMLDivElement, source: Element | null, edge: Edge) {
+	const slot = lineSlot(row, source, edge);
+	let right = slot?.right ?? 0;
+	if (slot && edge === "start") {
+		const passage = row.parentElement;
+		const endRow = passage?.nextElementSibling;
+		// In a one-line answer both actions may use the same line. Give the
+		// question the rightmost slot, then see whether the plus also fits.
+		const end = endRow?.matches('[data-transcript-line-action="end"]') ? lineSlot(endRow, passage, "end") : null;
+		if (end && end.right - end.width >= end.minLeft && end.top < slot.bottom && end.bottom > slot.top) {
+			right = Math.min(right, end.right - end.width - 4);
+		}
+	}
+	const inline = !!slot && right - slot.width >= slot.minLeft;
+	if (inline) {
+		row.style.setProperty("--lh-line-action-offset", `${slot.offset}px`);
+		row.style.setProperty("--lh-line-action-right", `${slot.rowRight - right}px`);
+	}
+	row.toggleAttribute("data-inline", inline);
+}
+
+export function TranscriptLineAction({ children, edge }: { children: ReactNode; edge: Edge }) {
+	const ref = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const row = ref.current;
+		const parent = row?.parentElement;
+		if (!row || !parent) return;
+		let source: Element | null = null;
+		let frame = 0;
+		let near = false;
+		const measure = () => {
+			if (!near || frame) return;
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				const sibling = edge === "start" ? row.nextElementSibling : row.previousElementSibling;
+				if (source !== sibling) {
+					if (source) resize.unobserve(source);
+					source = sibling;
+					changes.disconnect();
+					observeNeighbors();
+					if (source) {
+						resize.observe(source);
+						changes.observe(source, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "aria-hidden", "data-state"] });
+					}
+				}
+				placeLineAction(row, source, edge);
+			});
+		};
+		const resize = new ResizeObserver(measure);
+		const changes = new MutationObserver(measure);
+		const observeNeighbors = () => {
+			changes.observe(parent, { childList: true });
+			if (edge === "start" && parent.parentElement) changes.observe(parent.parentElement, { childList: true });
+		};
+		const visibility = new IntersectionObserver(([entry]) => {
+			near = entry?.isIntersecting ?? false;
+			if (near) {
+				observeNeighbors();
+				measure();
+			} else {
+				resize.disconnect();
+				changes.disconnect();
+				source = null;
+				cancelAnimationFrame(frame);
+				frame = 0;
+			}
+		}, { root: row.closest('[role="log"]'), rootMargin: "160px 0px" });
+		visibility.observe(row);
+		return () => {
+			visibility.disconnect();
+			resize.disconnect();
+			changes.disconnect();
+			cancelAnimationFrame(frame);
+		};
+	}, [edge]);
+
+	return <div ref={ref} data-session-find-exclude="" data-transcript-line-action={edge} className="flex justify-end">{children}</div>;
+}

@@ -72,6 +72,8 @@ import {
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree, type PopupMessage } from "@/components/plan-block";
 import { PlanMarginalia } from "@/components/plan-window";
+import { CheatSheet } from "@/components/cheat-sheet";
+import { TranscriptLineAction } from "@/components/transcript-line-action";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, NotebookPen, PlusIcon, WaypointsIcon } from "lucide-react";
@@ -94,7 +96,7 @@ import { CitationCommentPopover } from "@/components/citation-comment-popover";
 import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { PracticeDock } from "@/components/practice-dock";
 import { PluginProblemDock, type PluginProblemDockProps } from "./plugin-problem-dock";
 import { practiceProblemForCall } from "@/src/core";
@@ -1166,7 +1168,7 @@ export function Chat({
 	const renderSideEntry = (sourceMessageId?: string) => {
 		if (!sourceMessageId) return null;
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <div className="mt-1 flex justify-end">
+		return <TranscriptLineAction edge="end">
 			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
 				data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
 				title={hasHistory ? "Open side conversation" : "Ask a side question"}
@@ -1174,7 +1176,7 @@ export function Chat({
 				onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}>
 				<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
 			</Button>
-		</div>;
+		</TranscriptLineAction>;
 	};
 	const sideThreadOpenRef = useRef(false);
 	sideThreadOpenRef.current = sideThread.state !== null;
@@ -1192,6 +1194,25 @@ export function Chat({
 	// Advancing the lesson does not close or disable an old conversation.
 	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
 	const router = useRouter();
+	const entryView = useSearchParams()?.get("view");
+	const [cheatSheetOpen, setCheatSheetOpen] = useState(false);
+	const showCheatSheet = cheatSheetOpen || entryView === "cheatsheet";
+	const closeCheatSheet = () => {
+		setCheatSheetOpen(false);
+		if (entryView === "cheatsheet") {
+			const url = new URL(window.location.href);
+			url.searchParams.delete("view");
+			window.history.replaceState(null, "", url);
+		}
+	};
+	const openCheatSheet = () => {
+		setPlanOpen(false);
+		setCheatSheetOpen(true);
+	};
+	const openPlan = () => {
+		closeCheatSheet();
+		setPlanOpen(true);
+	};
 	// CHEAT SHEET (owner, 2026-11-26): "+" on an answer or "Add to cheat
 	// sheet" on a selection appends it to this session's sheet.
 	const [cheatNotice, setCheatNotice] = useState<{ text: string; error?: boolean } | null>(null);
@@ -1839,7 +1860,7 @@ export function Chat({
 					    at every width; the marginalia is the wide-screen glance view. */}
 					<Hint label="Open this session's cheat sheet" side="bottom">
 						<button type="button" data-testid="open-cheatsheet" aria-label="Cheat sheet"
-							onClick={(e) => { blurAfterPointerClick(e); router.push(`/chat/${encodeURIComponent(chatId)}/cheatsheet`); }}
+							onClick={(e) => { blurAfterPointerClick(e); openCheatSheet(); }}
 							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 px-2 py-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:border-border hover:text-foreground">
 							<NotebookPen aria-hidden="true" className="size-3" />Cheat sheet
 						</button>
@@ -1851,7 +1872,7 @@ export function Chat({
 							data-testid="plan-chip"
 							onClick={(e) => {
 								blurAfterPointerClick(e);
-								setPlanOpen(true);
+								openPlan();
 							}}
 							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 px-2 py-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:border-border hover:text-foreground"
 						>
@@ -2065,14 +2086,15 @@ export function Chat({
 														const sourceId = textPartMessageId(part.id);
 														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
 														return (
-															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage group/answer relative">
+															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
 																{m.role === "assistant" && part.state !== "streaming" && (part.text ?? "").trim() && (
-																	<button type="button" data-testid="add-to-cheatsheet" aria-label="Add this answer to the cheat sheet" title="Add to cheat sheet"
-																		data-session-find-exclude=""
-																		onClick={() => void addToCheatSheet(part.text ?? "")}
-																		className="sticky top-2 z-10 float-right -mb-7 ml-2 flex size-7 items-center justify-center rounded-md border border-border bg-background text-muted-foreground opacity-0 shadow-sm transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/answer:opacity-100">
-																		<PlusIcon aria-hidden="true" className="size-4" />
-																	</button>
+																	<TranscriptLineAction edge="start">
+																		<Button type="button" variant="ghost" size="icon-xs" data-testid="add-to-cheatsheet" aria-label="Add this answer to the cheat sheet" title="Add to cheat sheet"
+																			onClick={() => void addToCheatSheet(part.text ?? "")}
+																			className="text-muted-foreground/40 hover:text-muted-foreground">
+																			<PlusIcon aria-hidden="true" className="size-3.5" />
+																		</Button>
+																	</TranscriptLineAction>
 																)}
 																<MessageResponse>{part.text}</MessageResponse>
 															</div>
@@ -2097,7 +2119,7 @@ export function Chat({
 															<PlanBlock
 																key={pi}
 																data={part.data as PlanBlockData}
-																onOpen={() => setPlanOpen(true)}
+																onOpen={openPlan}
 															/>
 														);
 													case "tool-quiz":
@@ -2129,8 +2151,8 @@ export function Chat({
 													}
 												}
 											})}
-										</MessageContent>
 										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
+										</MessageContent>
 									</Message>
 									)}
 								</Fragment>
@@ -2355,6 +2377,7 @@ export function Chat({
 						onCurrentStep={goToCurrentSideStep}
 					/>
 				)}
+				{showCheatSheet && <CheatSheet chatId={chatId} title={titleText || "Session"} onClose={closeCheatSheet} />}
 
 				{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
 				    INSIDE the session area — absolute inset-0 siblings of the scroller,
@@ -2370,11 +2393,11 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
+				{planOpen && !showCheatSheet && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
 				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
 				{cheatNotice && <div role="status" data-testid="cheat-sheet-notice" className={`pointer-events-auto fixed bottom-24 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border bg-card px-4 py-1.5 font-ui text-xs shadow-md ${cheatNotice.error ? "text-destructive" : "text-foreground"}`}>
 					{cheatNotice.text}
-					{!cheatNotice.error && <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={() => router.push(`/chat/${encodeURIComponent(chatId)}/cheatsheet`)}>Open</button>}
+					{!cheatNotice.error && <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={openCheatSheet}>Open</button>}
 				</div>}
 				{citationEdit && (
 					<CitationCommentPopover
@@ -2395,7 +2418,7 @@ export function Chat({
 				<PauseQuestionDialog open={pauseConfirmOpen} onClose={() => setPauseConfirmOpen(false)}
 					onConfirm={(remember) => { if (remember) void rememberPauseConfirmed(); setPauseConfirmOpen(false); pauseAndSend(); }} />
 				</div>
-				{Boolean(planTree?.nodes.length) && <SessionSidePlan messages={messages} hidden={planOpen} onOpen={() => setPlanOpen(true)} />}
+				{Boolean(planTree?.nodes.length) && <SessionSidePlan messages={messages} hidden={planOpen && !showCheatSheet} onOpen={openPlan} />}
 				</div>
 			</div>
 		</div>
@@ -3076,7 +3099,7 @@ export function DockOverlay({
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ insetInline: sbInset }}>
 			<div className="bg-gradient-to-t from-background via-background/85 to-transparent" style={{ height: GRADIENT_H }} />
-			<div ref={blockRef} className="relative bg-background pb-5">
+			<div ref={blockRef} className="lh-session-dock relative bg-background pb-5">
 				<div className={DOCK}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
