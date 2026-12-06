@@ -123,7 +123,8 @@ Opening a waiting question with Enter also moves focus directly into the native 
 ## 8. Reading layout
 
 - A centered reading column follows a **US Letter 8.5:11 proportion**; the composer and task dock use the same width. The existing `transcriptMaxWidth` setting no longer controls this session column.
-- Header actions move into side margins on wide windows; titles and sidebar entries can wrap onto two lines.
+- Header actions move into side margins on wide windows. Right-side controls and plugin actions form a vertical rail aligned to the small plan below, with the same width and left edge. Long plugin labels wrap; the rail scrolls if necessary. Narrow windows retain the compact header layout.
+- Titles and sidebar entries can wrap onto two lines.
 - The active session is more clearly marked, and Home remains accessible independently of the sidebar.
 - On smaller windows, the sidebar opens as an overlay.
 - A smaller fade zone appears above the dock, and statistics popovers are positioned outside clipping containers.

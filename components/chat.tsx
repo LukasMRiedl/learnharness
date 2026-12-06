@@ -2032,6 +2032,7 @@ export function Chat({
 					{/* Practice (owner, 2026-10-04): the coverage ring hides —
 				    practice never extracts, so an ever-filling ring with no
 				    run behind it would lie. */}
+					<div className="lh-session-phase flex shrink-0 items-center gap-3">
 					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} initial={initialCoverage} />}
 					{/* Practice sessions: no phase arc — a quiet Practice tag
 					    instead of the phase chip. */}
@@ -2048,6 +2049,7 @@ export function Chat({
 					) : (
 						<PhaseChip phase={phases.at(-1) ?? "probe"} />
 					)}
+					</div>
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 				</div>

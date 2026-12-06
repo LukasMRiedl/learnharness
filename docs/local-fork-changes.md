@@ -30,6 +30,13 @@ Preserved additions include Antigravity ACP and Windows sign-in, model context l
 - The catalog-checksummed Git plugin passed an isolated real-Git Windows backup/sync test against a disposable local bare repository. Its separate upstream suite passed 288/314; the remaining tests require unsupported Windows filenames, symlink permissions or POSIX permission semantics. This is not a claim that every upstream test passed.
 - Production build (including TypeScript and regenerated plugin authoring kit), ESLint on all changed TypeScript files, and the isolated production-browser composer/cheat-sheet regression pass.
 - See [Git backup and retired Device Sync](device-sync.md) for behavioral limitations and preparation before the first remote upload.
+## Vertical session actions (2026-12-06)
+
+- Wide sessions place the right-hand controls and plugin actions in one vertical rail, sharing the small plan's width and left edge. Status and coverage remain together. Long plugin names wrap; excess plugin actions scroll without clipping the coverage popup.
+- Compact windows keep the existing header and plugin overflow menu.
+- Validation: production build and TypeScript, ESLint on changed components, and all seven plugin-chrome tests passed. An isolated production-browser check covered 3000×1000, 1700×1000, 1280×720 and 1024×768, plus narrow-window resizing and a sidebar toggle. Additional long labels used rendered plugin-button fixtures; no learner messages or provider requests were sent.
+- Prepared separately as `app-0.8.0-vertical-actions` for the next desktop start. The active learning app was not restarted.
+
 ## Future updates
 
 Use `upstream = https://github.com/amosblomqvist/learnharness.git` and integrate `upstream/main` on the maintained branch. Do not merge Joao releases as the application base. Check overlap with custom additions and validate against isolated data before switching an installation. The existing learning and authentication storage locations remain unchanged. Legacy Device Sync files are preserved but no longer used.

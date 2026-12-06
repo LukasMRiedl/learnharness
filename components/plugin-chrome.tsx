@@ -150,8 +150,8 @@ export function PluginTopBarActions({ context, captureContext }: { context: Extr
 		const measure = () => {
 			if (!active || !probes.current) return;
 			const style = getComputedStyle(header);
-			// In the wide session margin the header can wrap onto another row.
-			if (style.getPropertyValue("--lh-plugin-actions-layout").trim() === "wrap") {
+			// The vertical session rail gives every action its own full-width row.
+			if (style.getPropertyValue("--lh-plugin-actions-layout").trim() === "column") {
 				setVisible(probes.current.children.length);
 				return;
 			}

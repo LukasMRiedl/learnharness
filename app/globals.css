@@ -213,6 +213,7 @@ body {
 	--lh-letter-ratio: 8.5 / 11;
 	--lh-sheet-width: min(100dvw, calc(100dvh * (var(--lh-letter-ratio))));
 	--lh-sheet-margin: calc((100dvw - var(--lh-sheet-width)) / 2);
+	--lh-session-rail-width: min(32rem, calc(var(--lh-sheet-margin) - 1.5rem));
 }
 .lh-cheat-sheet-float {
 	--lh-cheat-sheet-top: max(0.5rem, calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px)));
@@ -299,7 +300,7 @@ body:has(.lh-reading-layout) aside[aria-hidden="true"] > .lh-sidebar-panel {
 	position: absolute;
 	bottom: 0.75rem;
 	right: 0.75rem;
-	width: min(32rem, calc(var(--lh-sheet-margin) - 1.5rem));
+	width: var(--lh-session-rail-width);
 }
 .lh-session-plan svg[aria-label="Plan diagram"] {
 	max-height: 48dvh;
@@ -331,17 +332,39 @@ body:has(.lh-reading-layout) aside[aria-hidden="true"] > .lh-sidebar-panel {
 		display: none;
 	}
 	.lh-session-header > header:last-child {
-		--lh-plugin-actions-layout: wrap;
-		width: var(--lh-sheet-margin);
-		justify-content: flex-end;
-		gap: 0.25rem 0.5rem;
-		padding-inline: 0.75rem;
+		--lh-plugin-actions-layout: column;
+		width: var(--lh-session-rail-width);
+		margin-right: 0.75rem;
+		flex-direction: column;
+		flex-wrap: nowrap;
+		align-items: stretch;
+		justify-content: flex-start;
+		gap: 0.25rem;
+		padding-inline: 0;
 		padding-top: calc(env(titlebar-area-height, 0px) + 0.5rem);
+		max-height: calc(52dvh - 1.5rem);
+	}
+	.lh-session-header > header:last-child > :is(button, span, .lh-session-phase),
+	.lh-session-header .lh-plugin-top-actions > button {
+		width: 100%;
+		max-width: none;
+		min-height: 2.25rem;
+		height: auto;
+		justify-content: flex-start;
+		padding: 0.5rem;
+		text-align: left;
 	}
 	.lh-session-header .lh-plugin-top-actions {
 		max-width: 100%;
-		flex-wrap: wrap;
-		justify-content: flex-end;
+		flex-direction: column;
+		align-items: stretch;
+		flex-shrink: 1;
+		min-height: 0;
+		overflow-y: auto;
+	}
+	.lh-session-header .lh-plugin-top-actions > button > .truncate {
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 	.lh-session-plan:not([hidden]) { display: block; }
 	.lh-plan-popup {
