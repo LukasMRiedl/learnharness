@@ -1,6 +1,6 @@
 import React, { act, useCallback, useRef, useState } from "react";
 import assert from "node:assert/strict";
-import { afterEach, it } from "node:test";
+import { afterEach, it, type TestContext } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
@@ -19,7 +19,7 @@ import { useChainNavigation, chainRow } from "../components/chain-navigation.ts"
 import { QuestionDock } from "../components/question-dock.tsx";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 import { SessionFind } from "../components/session-find.tsx";
-import { CheatSheet } from "../components/cheat-sheet.tsx";
+import { CheatSheet, type CheatSheetHandle } from "../components/cheat-sheet.tsx";
 import { Composer } from "../components/composer.tsx";
 import { SessionViewOverlay } from "../components/session-view-overlay.tsx";
 import { ownPluginQuestionKeys } from "../components/plugin-question-keys.ts";
@@ -80,6 +80,14 @@ function fixture() {
 }
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; cleanup?.(); cleanup = undefined; });
 const get = (id: string) => document.querySelector<HTMLElement>(`[data-testid='${id}']`)!;
+function stubProperty(test: TestContext, target: object, key: string, value: unknown) {
+	const previous = Object.getOwnPropertyDescriptor(target, key);
+	Object.defineProperty(target, key, { configurable: true, writable: true, value });
+	test.after(() => {
+		if (previous) Object.defineProperty(target, key, previous);
+		else Reflect.deleteProperty(target, key);
+	});
+}
 it("a floating cheat sheet permits focused chat submission and retains its own Escape", async () => {
 	const f = fixture(); let sends = 0, closes = 0, cancels = 0;
 	await f.render(<>
@@ -160,14 +168,7 @@ function Shortcuts() {
 
 it("the session cheat sheet button and Mod+F search the sheet, and Escape closes one surface at a time", async (test) => {
 	const f = fixture();
-	const stub = (target: object, key: string, value: unknown) => {
-		const previous = Object.getOwnPropertyDescriptor(target, key);
-		Object.defineProperty(target, key, { configurable: true, writable: true, value });
-		test.after(() => {
-			if (previous) Object.defineProperty(target, key, previous);
-			else Reflect.deleteProperty(target, key);
-		});
-	};
+	const stub = stubProperty.bind(null, test);
 	const restoreModalDom = installModalDom(f.dom);
 	const originalCleanup = cleanup;
 	cleanup = () => { restoreModalDom(); originalCleanup?.(); };
@@ -278,6 +279,66 @@ it("the session cheat sheet button and Mod+F search the sheet, and Escape closes
 	get("chat").focus();
 	assert.equal((await findKey()).defaultPrevented, true);
 	assert.ok(chatFinder());
+});
+
+it("adding answers to an open cheat sheet updates the preview and saves alongside unsaved edits", async (test) => {
+	const f = fixture();
+	const restoreModalDom = installModalDom(f.dom);
+	const originalCleanup = cleanup;
+	cleanup = () => { restoreModalDom(); originalCleanup?.(); };
+	stubProperty(test, window, "getSelection", () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }));
+	stubProperty(test, globalThis, "ResizeObserver", class { observe() {} disconnect() {} });
+
+	const firstSave = Promise.withResolvers<void>();
+	const writes: string[] = [];
+	let stored = "Original notes.";
+	test.mock.method(globalThis, "fetch", async (_url: RequestInfo | URL, request?: RequestInit) => {
+		if (request?.method !== "PUT") return Response.json({ markdown: stored });
+		const { markdown } = JSON.parse(String(request.body));
+		writes.push(markdown);
+		if (writes.length === 1) await firstSave.promise;
+		stored = markdown;
+		return new Response(null, { status: 204 });
+	});
+
+	const sheet = React.createRef<CheatSheetHandle>();
+	await f.render(<CheatSheet ref={sheet} chatId="sheet-test" title="Session" onClose={() => {}} />);
+	const scroller = document.querySelector<HTMLElement>("[data-cheat-sheet-scroll]")!;
+	Object.defineProperties(scroller, {
+		scrollTop: { value: 0, writable: true },
+		scrollHeight: { value: 500 },
+		clientHeight: { value: 100 },
+	});
+	let firstAddition!: Promise<void>;
+	await act(async () => { firstAddition = sheet.current!.append("First answer."); });
+	const first = "Original notes.\n\n---\n\nFirst answer.\n";
+	assert.match(get("cheat-sheet-view").textContent ?? "", /First answer\./);
+	for (let i = 0; i < 30 && scroller.scrollTop < 398; i++) await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+	assert.ok(scroller.scrollTop >= 398, "reveals the addition when scrolled up");
+	assert.deepEqual(writes, [first]);
+
+	await act(async () => { get("cheat-sheet-edit").click(); });
+	const editor = get("cheat-sheet-editor") as HTMLTextAreaElement;
+	const edited = first.replace("Original notes.", "Edited notes.");
+	await act(async () => {
+		editor.focus();
+		Object.getOwnPropertyDescriptor(f.dom.window.HTMLTextAreaElement.prototype, "value")!.set!.call(editor, edited);
+		editor.dispatchEvent(new f.dom.window.Event("input", { bubbles: true }));
+	});
+	await f.key(editor, "a"); // React's input-event fallback for linkedom.
+	assert.equal(get("cheat-sheet-save").textContent, "Unsaved");
+	let secondAddition!: Promise<void>;
+	await act(async () => { secondAddition = sheet.current!.append("Second answer."); });
+	const final = `${edited.trimEnd()}\n\n---\n\nSecond answer.\n`;
+	assert.equal(editor.value, final);
+	assert.deepEqual(writes, [first], "waits for the first PUT before starting the second");
+	await act(async () => {
+		firstSave.resolve();
+		await Promise.all([firstAddition, secondAddition]);
+	});
+	assert.equal(get("cheat-sheet-save").textContent, "Saved");
+	assert.deepEqual(writes, [first, final]);
+	assert.equal(stored, final);
 });
 
 it("one Escape closes only the cheat sheet's original owner and cannot reach abort fallback until the next event", async () => {

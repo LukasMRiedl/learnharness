@@ -75,7 +75,7 @@ import {
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree, type PopupMessage } from "@/components/plan-block";
 import { PlanMarginalia } from "@/components/plan-window";
-import { CheatSheet } from "@/components/cheat-sheet";
+import { CheatSheet, type CheatSheetHandle } from "@/components/cheat-sheet";
 import { TranscriptLineAction } from "@/components/transcript-line-action";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
@@ -353,6 +353,12 @@ export function Chat({
 	};
 	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"] } : undefined;
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
+	const [submittedTextId, setSubmittedTextId] = useState<string | null>(null);
+	useLayoutEffect(() => {
+		if (!submittedTextId || !messages.some(message => message.id === submittedTextId)) return;
+		setSubmittedTextId(null);
+		void scrollContextRef.current?.scrollToBottom("instant");
+	}, [messages, submittedTextId]);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const revealSourceMessage = useCallback((sourceId: string) => {
 		const partId = sourceTextParts.get(sourceId);
@@ -916,9 +922,10 @@ export function Chat({
 		if (!target || pendingRef.current || pluginOwnsDock || activeProblemRef.current || compacting) return Promise.resolve(false);
 		if (!busyRef.current && zeroKeys) { setSetupOpen(true); return Promise.resolve(false); }
 		if (!busyRef.current && selectedModelUnavailable(catalog, selectedModel)) { openModelPicker(); return Promise.resolve(false); }
-		let captured = "", capturedRevision = 0, capturedImages: ImageContent[] = [];
+		let captured = "", capturedDraft = "", capturedRevision = 0, capturedImages: ImageContent[] = [];
 		return runSubmission(target, () => {
 			capturedRevision = composerEditRevision.current;
+			capturedDraft = supplied ?? textRef.current;
 			// Supplied text is the opening handover: its images ride with it.
 			capturedImages = (supplied !== undefined ? openingImagesRef.current : stagedImages.imagesRef.current).map(image => ({ ...image }));
 			return { type: "text", content: { text: captured = supplied ?? textRef.current.trim(), images: capturedImages.map(image => ({ ...image })) } };
@@ -928,14 +935,46 @@ export function Chat({
 			if (beforePost && !beforePost(captured, capturedImages)) { attempt.cancel(); return false; }
 			draftRef.current = captured;
 			draftImagesRef.current = capturedImages;
+			let clearedRevision: number | undefined;
+			let clearedImages: ImageContent[] | undefined;
+			let acknowledged = false;
+			let displayedLocally = false;
+			const clearCapturedDraft = () => {
+				if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) {
+					applyText("");
+					clearedRevision = composerEditRevision.current;
+				}
+				if (supplied === undefined) {
+					const before = stagedImages.imagesRef.current;
+					stagedImages.clearIfUnchanged(capturedImages);
+					if (before !== stagedImages.imagesRef.current) clearedImages = stagedImages.imagesRef.current;
+				}
+			};
 			const accepted = () => {
-				if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText("");
-				if (supplied === undefined) stagedImages.clearIfUnchanged(capturedImages);
+				acknowledged = true;
+				// Steering clears on acceptance; a normal send already cleared at
+				// its optimistic append. Never clear a newer draft at a delayed ack.
+				if (!displayedLocally) clearCapturedDraft();
 				openingAccepted?.(); attempt.accepted();
 			};
+			const settled = () => {
+				if (!acknowledged && submissionMounted.current) {
+					if (clearedRevision !== undefined && composerEditRevision.current === clearedRevision && !textRef.current) applyText(capturedDraft);
+					if (clearedImages && stagedImages.imagesRef.current === clearedImages && capturedImages.length) stagedImages.setImages(capturedImages);
+					// This guarded recovery also owns model/key refusals; their
+					// later setup dialog must not resurrect a deliberately edited draft.
+					if (displayedLocally && draftRef.current === captured) { draftRef.current = null; draftImagesRef.current = []; }
+				}
+				attempt.refused();
+			};
+			const displayed = (id: string) => {
+				displayedLocally = true;
+				clearCapturedDraft();
+				setSubmittedTextId(id);
+			};
 			attempt.deliver();
-			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused);
-			return send({ type: "text", text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) }, accepted, undefined, attempt.refused);
+			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, settled, displayed);
+			return send({ type: "text", text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) }, accepted, undefined, settled, displayed);
 		});
 	};
 
@@ -1206,6 +1245,7 @@ export function Chat({
 	const router = useRouter();
 	const entryView = useSearchParams()?.get("view");
 	const [cheatSheetOpen, setCheatSheetOpen] = useState(false);
+	const cheatSheetRef = useRef<CheatSheetHandle>(null);
 	const showCheatSheet = cheatSheetOpen || entryView === "cheatsheet";
 	const closeCheatSheet = () => {
 		setCheatSheetOpen(false);
@@ -1235,8 +1275,11 @@ export function Chat({
 	}, []);
 	const addToCheatSheet = useCallback(async (markdown: string) => {
 		try {
+			if (cheatSheetRef.current) await cheatSheetRef.current.append(markdown);
+			else {
 			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/cheatsheet`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ append: markdown }) });
 			if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Could not add it (${res.status})`);
+			}
 			showSessionNotice("cheat-sheet", "Added to cheat sheet");
 		} catch (err) { showSessionNotice("cheat-sheet", (err as Error).message, true); }
 	}, [chatId, showSessionNotice]);
@@ -2473,7 +2516,7 @@ export function Chat({
 						onCurrentStep={goToCurrentSideStep}
 					/>
 				)}
-				{showCheatSheet && <CheatSheet chatId={chatId} title={titleText || "Session"} onClose={closeCheatSheet} />}
+				{showCheatSheet && <CheatSheet ref={cheatSheetRef} chatId={chatId} title={titleText || "Session"} onClose={closeCheatSheet} />}
 
 				{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
 				    INSIDE the session area — absolute inset-0 siblings of the scroller,

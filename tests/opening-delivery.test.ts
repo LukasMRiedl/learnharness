@@ -10,6 +10,54 @@ function deferred<T>() {
 	return { promise, resolve, reject };
 }
 
+describe("optimistic text delivery", () => {
+	it("reports the committed local text before acknowledgment and skips gated sends", async () => {
+		const post = deferred<Response>();
+		const saved = newUserMessage("send now");
+		let posts = 0, accepted = 0;
+		const model = new SessionModel({ chatId: "c1", initialMessages: [], fetch: async url => {
+			if (String(url) === "/api/chat") { posts++; return post.promise; }
+			if (String(url).endsWith("/stream")) return new Response("data: [DONE]\\n\\n");
+			return Response.json({ messages: [saved] });
+		} });
+		const previews: { id: string; visibleId: string | undefined }[] = [];
+		const preview = (id: string) => { previews.push({ id, visibleId: model.getState().messages.at(-1)?.id }); };
+		const sending = model.send({ type: "text", text: "send now" }, () => { accepted++; }, undefined, undefined, preview);
+		const local = model.getState().nativeMessages[0]!;
+		assert.deepEqual(previews, [{ id: local.id, visibleId: local.id }]);
+		assert.equal(accepted, 0);
+		assert.equal(await model.send({ type: "text", text: "blocked" }, undefined, undefined, undefined, preview), false);
+		assert.equal(previews.length, 1);
+		assert.equal(posts, 1);
+		post.resolve(Response.json({ ok: true }));
+		assert.equal(await sending, true);
+		assert.equal(accepted, 1);
+		assert.equal(previews.length, 1, "canonical adoption must not request another reveal");
+	});
+
+	it("reports a text preview when steering falls back to a normal send", async () => {
+		const post = deferred<Response>();
+		const fallbackPost = deferred<void>();
+		const saved = newUserMessage("steer or send");
+		let shouldFallback = false;
+		const model = new SessionModel({ chatId: "c1", initialMessages: [], fetch: async url => {
+			if (String(url).endsWith("/steer")) return shouldFallback ? new Response("settled", { status: 409 }) : Response.json({ ok: true });
+			if (String(url) === "/api/chat") { fallbackPost.resolve(); return post.promise; }
+			if (String(url).endsWith("/stream")) return new Response("data: [DONE]\\n\\n");
+			return Response.json({ messages: [saved] });
+		} });
+		assert.equal(await model.steer("queued", undefined, undefined, undefined, () => assert.fail("queued steering has no optimistic text")), true);
+		assert.equal(model.getState().nativeMessages.length, 0);
+		shouldFallback = true;
+		const previews: string[] = [];
+		const steering = model.steer("steer or send", undefined, undefined, undefined, id => { previews.push(id); });
+		await fallbackPost.promise;
+		assert.deepEqual(previews, [model.getState().nativeMessages[0]!.id]);
+		post.resolve(Response.json({ ok: true }));
+		assert.equal(await steering, true);
+	});
+});
+
 describe("new-session opening delivery acceptance", () => {
 	it("notifies acceptance before the record read or teacher stream completes", async () => {
 		const record = deferred<Response>();

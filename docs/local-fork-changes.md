@@ -13,6 +13,14 @@ Preserved additions include Antigravity ACP and Windows sign-in, model context l
 - Native provider initialization passes offline with zero network attempts. The curated standalone server passes HTTP/API, compression, core-plugin, and external-plugin checks with disposable data and an empty auth file. The first cold start exceeded the smoke script's 30-second budget; a diagnostic run with a 120-second startup budget passed without application changes.
 - The complete test suite is not claimed green: Windows symlink permission fixtures also fail on original main, and POSIX fake-command fixtures for model discovery also fail on the previous fork. Those baseline failures were reproduced separately.
 - The new installation is prepared separately as `app-0.8.0-original-main`; switching the launcher does not restart the currently running learning session. Previous installations and the former branch remain available for rollback.
+## Chat submission, open cheat sheets, and v0.8 overlap review (2026-12-06)
+
+- Ordinary chat sends clear their captured draft when the optimistic message appears and scroll that message into view. Delayed acknowledgments preserve newer drafts; failed delivery restores the captured draft only when the learner has not edited it.
+- Adding an answer to an open cheat sheet updates the visible sheet immediately, reveals the addition, and serializes saves with existing edits. The closed-sheet append path remains available.
+- Focused session-model, keyboard, input, plugin-submission, and cheat-sheet regression tests pass. ESLint and the production build, including TypeScript checking, pass.
+- The isolated production-browser regression in `scripts/smoke-composer-send.mjs` passes delayed sends with and without the sheet, open-sheet insertion and persistence, failed-send recovery, and protection of a newer draft on both success and failure. It uses disposable data and intercepted model requests.
+- The ready installation is `app-0.8.0-cheatsheet-search`, selected for the next manual launcher start. The active learning app was not restarted.
+- All 16 comparison groups were reviewed against original v0.8.0 and current original main. See [the overlap audit](v0.8-overlap-audit.md); the feature inventory now distinguishes new capabilities, extensions, and design alternatives.
 ## Future updates
 
 Use `upstream = https://github.com/amosblomqvist/learnharness.git` and integrate `upstream/main` on the maintained branch. Do not merge Joao releases as the application base. Check overlap with custom additions and validate against isolated data before switching an installation. The existing learning, authentication, and sync storage locations remain unchanged.

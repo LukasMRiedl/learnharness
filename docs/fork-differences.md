@@ -17,9 +17,13 @@ The audited baseline changes **319 files**, with **35,199 additions and 1,729 de
 
 This inventory was checked against source code. It does not claim that every integration was exercised live during the review. Build and port validation are recorded separately in [Changes and maintenance](local-fork-changes.md).
 
+For a functional comparison with the original v0.8 release, including capabilities already available through different workflows, see [Original v0.8 overlap audit](v0.8-overlap-audit.md). An entry below can be an extension or a behavior change; it does not necessarily mean that the entire capability is absent upstream.
+
 ## 1. Antigravity connection
 
 The fork adds Antigravity as an optional external model connection for learning conversations and supported model-backed background roles.
+
+Upstream already has a Claude Code CLI connection with isolated authentication, an MCP bridge, pending-question continuation, and CLI billing. The new capability here is the Antigravity/Google/ACP integration, not the general idea of using a CLI provider.
 
 - Enable or disable the provider, sign in with Google, sign out, inspect status, and refresh available models from Settings.
 - Install a managed runtime, detect an existing CLI, or select a custom executable. Installation verifies downloaded archives and the extracted runtime before activation.
@@ -36,6 +40,8 @@ The bridge permits declared LearnHarness tools for the active session. It does n
 
 Automatic compaction already exists upstream. The fork changes its default and adds manual and Antigravity-specific handling:
 
+The 16,384-token reserve, 150,000-token fallback, safe conversation boundaries, active-turn checks, and recording of compaction usage already exist in v0.8. The fork reuses these protections; saving the marker and usage together changes write consistency, not whether usage is recorded.
+
 - An unset threshold means **Auto: 90% of the model context window**, capped to leave at least 16,384 tokens of reserve. When the window is unknown, the fallback is 150,000 tokens. Explicit thresholds remain supported and are bounded by the available window.
 - `/compact` requests immediate compaction even below the automatic threshold.
 - Manual compaction respects running responses, concurrent compaction, synchronization, and remote device locks. It preserves the active task and recent learner input at valid interaction boundaries.
@@ -49,6 +55,8 @@ The ChatGPT connection also reads matching context-window metadata from the loca
 ## 3. Slash commands
 
 Typing `/` in a supported multiline composer opens a filtered command menu. Arrow keys select, Tab completes, Enter executes, and Escape closes it. Unavailable commands explain why they are disabled. Reopening the menu after deleting and retyping `/` is supported.
+
+Plan, side conversations, and the next Practice problem already have upstream UI/keyboard entry points. Their slash commands are additional shortcuts to those actions. The four learning prompts can already be written as ordinary messages.
 
 | Command | Action |
 | --- | --- |
@@ -68,6 +76,7 @@ Typing `/` in a supported multiline composer opens a filtered command menu. Arro
 
 - Persist a Markdown cheat sheet for each session.
 - Add complete teacher answers with `+`, or add selected passages from the selection menu.
+- Adding content while the sheet is open updates it immediately and preserves unsaved edits; appends share the editor's save queue.
 - Open it from the session header, sidebar, or `/cheatsheet`.
 - Search its rendered content with the search button or Ctrl/Cmd+F, with highlighted matches, a match count, and previous/next navigation (Shift+Enter/Enter). Search stays inside the sheet; Escape closes the search before the sheet. Searching while editing switches to the preview without discarding edits.
 - Edit Markdown directly, with automatic saving and visible save/error status.
@@ -81,6 +90,8 @@ DOCX exports preserve common document structure, but mathematical expressions re
 
 Direct image input is extended to the chat composer, new-session input, queued steering messages, “Thinking while reading,” supported “Your thinking” fields, and native free-text answers.
 
+Original v0.8 already transports images through these submission channels and lets the Drawing Pad plugin submit drawings as images. The fork adds direct arbitrary-image paste/drop, previews, and draft handling to the corresponding core input surfaces; it does not introduce image support or those transport channels from scratch.
+
 - Preview and remove staged images; open submitted images in the image viewer.
 - Accept PNG, JPEG, WebP, and GIF up to 25 MiB per file, checked by file signature. SVG is excluded.
 - Preserve both text and images when pasted together.
@@ -93,11 +104,17 @@ The paperclip still inserts **local file paths**, including paths to images; it 
 
 Main-composer and session-start drafts, including images, are stored per device and survive changes to the local desktop browser origin. Successful sends do not erase newer edits; failed sends can restore submitted input. Empty drafts are removed, and oversized serialized drafts are not retained.
 
+When a normal chat message appears optimistically in the transcript, its captured composer draft clears immediately and the transcript scrolls to the new message, including with the cheat sheet open. The UI does not wait for the HTTP acknowledgment. Refused sends restore the cleared draft without overwriting newer edits; passive incoming updates do not force readers back to the bottom.
+
 Custom keyboard bindings also receive device-local persistence. Neither these drafts nor their images are synchronized. Images staged in reading, thinking, and answer fields belong to the current task and do not survive a reload.
+
+Keyboard rebinding itself is upstream functionality, originally stored in origin-scoped `localStorage`. The fork extends persistence across desktop origins.
 
 ## 7. Pause a question to send a message
 
 The learner can send a message from “Thinking while reading” while a native or plugin question is open, including an image-only message. The question is **paused without being answered or graded**. A confirmation explains the action and can be disabled in Settings.
+
+Upstream already supports side questions while a question remains pending, without disclosing its answer key. The fork's pause action instead closes the current question as a paused dismissal and returns to the main teacher; it is not suspension followed by resuming the same question. The teacher may ask a new question afterward.
 
 The teacher is instructed to address the interruption first, avoid revealing or grading the unanswered solution, and then choose an appropriate next step. Side-conversation context keeps the answer key hidden, and transcripts and exports identify the question as paused.
 
@@ -115,19 +132,23 @@ Opening a waiting question with Enter also moves focus directly into the native 
 
 ## 9. Thinking, plan, side conversations, and graph
 
+Reasoning displays, tool details, plan previews, a large pannable/zoomable plan, durable side conversations, and graph-camera persistence already exist upstream. This section describes their changed grouping, placement, sizing, and persistence behavior.
+
 - Consecutive reasoning and ordinary tool calls share one expandable thinking group. Special artifacts and question boundaries remain separate.
 - A following answer's cheat-sheet `+` can sit beside “Agent's Thinking.”
 - On wide windows, the plan miniature stays at the lower right even without an open question; its redundant “Plan” label is removed.
 - The larger plan opens toward the lower right and supports true fullscreen. Escape exits fullscreen before closing the plan.
 - Plan layout and font measurements are cached and invalidated when typography changes.
 - Side conversations initially open below the session's right-hand actions rather than beside selected text or the composer.
-- Graph pan and zoom are stored relative to the viewport center. Automatic overview fitting adapts to resizing without overwriting a manually chosen camera.
+- Graph-camera v2 stores a viewport-relative center for reopening at different sizes and distinguishes automatic fitting from a manually chosen camera. Upstream already persists pan/zoom and preserves the center during a live resize.
 
 The graph-camera storage key changes from `v1` to `v2`; old saved camera positions are not carried over.
 
 ## 10. Long-session and search performance
 
 The fork initially renders a recent portion of the transcript and loads older messages when scrolling upward, searching, or following a source link. Loading preserves the reading position. The existing session search uses a reusable index and shorter work slices; its count indicates when older content is still being searched.
+
+Ctrl/Cmd+F, highlighted matches, counts, Enter/Shift+Enter navigation, and Escape are all present in the original v0.8 session search. The changes here optimize that search and connect it to progressively rendered history; cheat-sheet search is a separate fork surface.
 
 Other changes include smaller queries for settings and coverage, seeded model/control data, cached session summaries, more efficient background-job and activity queries, and a one-time desktop warm-up of the session route. Repeated images can be transferred to the UI as references. Thinking signatures are omitted from the view payload but retained in stored provider history.
 
@@ -172,7 +193,7 @@ Sessions, jobs, and core graph data always synchronize. **Layout, settings, plug
 
 ## 14. Manual plugin lifecycle
 
-The original plugin catalog remains available. The fork additionally supports manually installed community plugins:
+The original plugin catalog already installs, validates, updates, and uninstalls packages. Original v0.8 also documents manual copy/extraction and provides a local installation script with staged replacement and preservation of plugin data. The fork adds an in-app lifecycle for manually owned community plugins:
 
 - Install built plugin ZIPs by selection or drop, after a preview of name, version, author, ID, and executable parts.
 - Validate manifests, compatibility, paths, entry points, and size limits. Newly installed plugins remain disabled unless explicitly enabled.
@@ -188,10 +209,12 @@ Catalog-owned plugins retain their separate management path. The existing Commun
 - Add diagnostic categories, dispatch information, and available HTTP status to subscription errors.
 - Instruct newly generated interactive demos to use **dark mode throughout**, independently of the app/system theme.
 - Validate malformed chat/job data more carefully and refresh session data when applying artifact UI updates.
-- Reserve `show_image` as a built-in tool name.
+- Reserve the already existing `show_image` tool name against plugin-name collisions.
 - Share the existing atomic writer across subsystems and allow binary input. Atomic writing itself is not a new fork feature.
 
 ## 16. Desktop startup, releases, and project maintenance
+
+Upstream already supervises its desktop backend, checks readiness, publishes platform releases, updates from GitHub Releases, excludes sensitive build inputs, and has a product/download website. The differences below concern the separate switcher, extra target, fork destinations, and fork-specific release policies.
 
 - Separate Windows switch-launcher sources select Original or Fork, share learning data, and maintain separate runtime profiles. They check existing processes, port ownership, and HTTP readiness before opening Electron, then supervise backend shutdown.
 - Add native **Windows ARM64** builds alongside the existing platform targets and merge x64/ARM64 Windows update feeds.
