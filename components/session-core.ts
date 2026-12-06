@@ -27,8 +27,11 @@ import {
 	newProblemDismissedMarker,
 	newThinkingMessage,
 	newUserMessage,
+	pauseQuestionAppends,
 	projectView,
 	sendToUserText,
+	SESSION_VIEW_MEDIA_TYPE,
+	unpackSessionMessages,
 	type ChatInput,
 	type LhMarkerMessage,
 	type LhMessage,
@@ -38,6 +41,7 @@ import {
 	type QuestionDraft,
 	type TurnUsage,
 	type SessionPricing,
+	type SessionViewMessage,
 } from "../src/core";
 
 import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } from "../src/core/index.ts";
@@ -262,10 +266,12 @@ export interface SessionState {
 	steerQueue: SteerQueueItem[];
 }
 
-/** One queued composer steer: the client-minted id (the upsert key) + text. */
+/** One queued composer steer: the client-minted id (the upsert key) + text,
+ *  plus any images it carries (the indicator shows tiny thumbnails). */
 export interface SteerQueueItem {
 	id: string;
 	text: string;
+	images?: readonly { data: string; mimeType: string }[];
 }
 
 /** The indicator's fold (pure): a queued steer stays visible until its id
@@ -484,7 +490,7 @@ export class SessionModel {
 	async readRecord(options: SessionRecordReadOptions = {}): Promise<SessionRecordSnapshot | undefined> {
 		const ticket = ++this.canonicalIssued;
 		const epoch = this.canonicalEpoch;
-		const response = await this.fetchView(`/api/chats/${encodeURIComponent(this.chatId)}`, options.signal, options.recoveringDrop === true);
+		const response = await this.fetchView(`/api/chats/${encodeURIComponent(this.chatId)}`, options.signal, options.recoveringDrop === true, { Accept: SESSION_VIEW_MEDIA_TYPE });
 		if (!response.ok) {
 			const detail = await response.text();
 			if (options.tolerateHttpFailure) return undefined;
@@ -493,9 +499,10 @@ export class SessionModel {
 		let text: string;
 		try { text = await response.text(); }
 		catch (error) { if (options.recoveringDrop && !options.signal?.aborted) throw new StreamReadError(error); throw error; }
-		const record = JSON.parse(text) as SessionRecordSnapshot;
-		if (!Array.isArray(record.messages)) throw new Error("Could not sync the saved session.");
+		const payload: Omit<SessionRecordSnapshot, "messages"> & { messages: SessionViewMessage[] } = JSON.parse(text);
+		if (!Array.isArray(payload.messages)) throw new Error("Could not sync the saved session.");
 		if (epoch !== this.canonicalEpoch || ticket < this.canonicalAcknowledged || options.signal?.aborted || options.isCurrent?.() === false) return undefined;
+		const record = { ...payload, messages: unpackSessionMessages(payload.messages) };
 		const mode = options.adoption ?? "replace";
 		// Returning undefined also prevents callers from certifying a deferred
 		// append/replace as applied canonical authority. No stale snapshot is queued.
@@ -809,9 +816,9 @@ export class SessionModel {
 		await this.resumeStream(true, false);
 	}
 
-	private async fetchView(url: string, signal: AbortSignal | undefined, recoveringDrop: boolean): Promise<Response> {
+	private async fetchView(url: string, signal: AbortSignal | undefined, recoveringDrop: boolean, headers?: HeadersInit): Promise<Response> {
 		try {
-			const res = await this.fetch(url, { signal });
+			const res = await this.fetch(url, { signal, headers });
 			if (recoveringDrop && !res.ok) throw new Error((await res.text()) || STREAM_DROPPED);
 			return res;
 		} catch (err) {
@@ -913,9 +920,14 @@ export class SessionModel {
 		const pluginPending = pendingPluginQuestionOf(this.base);
 		if (!pluginPending && pluginQuestionCallsOf(this.base).some(call => call.status === "unreadable")) return refused();
 		if (pluginPending) {
-			if (this.pluginQuestionAvailability?.questionId !== pluginPending.questionId || this.pluginQuestionAvailability.status !== "available") return refused();
-			if (input.type !== "plugin-question-answer" || input.questionId !== pluginPending.questionId || !samePluginQuestionOccurrence(input.occurrence, pluginPending.occurrence)) return refused();
-		} else if (input.type === "plugin-question-answer") return refused();
+			// A pause naming THIS question closes it without the plugin's code
+			// (owner, 2026-11-23), so it needs no plugin availability.
+			const pausesIt = input.type === "pause-question" && !!input.plugin && input.plugin.questionId === pluginPending.questionId && samePluginQuestionOccurrence(input.plugin.occurrence, pluginPending.occurrence);
+			if (!pausesIt) {
+				if (this.pluginQuestionAvailability?.questionId !== pluginPending.questionId || this.pluginQuestionAvailability.status !== "available") return refused();
+				if (input.type !== "plugin-question-answer" || input.questionId !== pluginPending.questionId || !samePluginQuestionOccurrence(input.occurrence, pluginPending.occurrence)) return refused();
+			}
+		} else if (input.type === "plugin-question-answer" || (input.type === "pause-question" && input.plugin)) return refused();
 		if (input.type === "plugin-problem-submission") {
 			const active = activeProblemOf(this.base)?.pluginProblem, occurrence = activeProblemOccurrenceOf(this.base);
 			if (!active || active.problemId !== input.problemId || !occurrence || !samePluginQuestionOccurrence(occurrence, input.occurrence) ||
@@ -928,7 +940,7 @@ export class SessionModel {
 		if (input.type === "answer" && questionKey !== undefined &&
 			(subject?.key !== questionKey || subject.toolCallId !== input.toolCallId)) return refused();
 		const expectedKey = questionKey ?? (input.type === "answer" && subject?.toolCallId === input.toolCallId ? subject.key : undefined);
-		const imageBearing = input.type === "text" || input.type === "thinking" ? !!input.images?.length
+		const imageBearing = input.type === "text" || input.type === "thinking" || input.type === "pause-question" ? !!input.images?.length
 			: input.type === "answer" ? Object.values(input.answer.images ?? {}).some(images => images?.length)
 				: (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && Object.values(input.images ?? {}).some(images => images?.length);
 		this.retireImagePreview(this.imagePreview?.owner ?? null);
@@ -987,6 +999,17 @@ export class SessionModel {
 			const result = { ...newAnswerResult(input.toolCallId, tool, input.answer), id: localId() };
 			optimistic.push(result);
 			this.unconfirmedAnswers.set(result.id, expectedKey ?? input.toolCallId);
+		} else if (input.type === "pause-question") {
+			// The pause pair (reading-thinking send): the paused card and the
+			// learner's bubble render at once — the same appends the server
+			// writes ahead. A stale target refuses before anything posts.
+			// A plugin question closes server-side (validated there): only the
+			// learner's bubble shows at once; the paused card lands on sync.
+			if (input.plugin) optimistic.push({ ...newUserMessage(input.text, input.images), id: localId() });
+			else {
+				try { optimistic.push(...pauseQuestionAppends({ messages: this.nativeHistory() }, input).map(message => ({ ...message, id: localId() }))); }
+				catch { this.setStatus("ready"); return refused(); }
+			}
 		}
 		if (optimistic.length > 0) this.mutate(() => {
 			this.tail = [...this.tail, ...optimistic];
@@ -1111,7 +1134,7 @@ export class SessionModel {
 		if (!t && !images?.length) { settleDelivery(); return false; }
 		this.invalidateCanonicalReads();
 		const id = `steer_${localId()}`;
-		this.steerQueueValue = [...this.steerQueueValue, { id, text: t }];
+		this.steerQueueValue = [...this.steerQueueValue, { id, text: t, ...(images?.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}) }];
 		this.onChange?.();
 		const dropSteer = () => {
 			this.steerQueueValue = this.steerQueueValue.filter((s) => s.id !== id);

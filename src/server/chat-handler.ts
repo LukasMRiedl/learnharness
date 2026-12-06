@@ -1,9 +1,19 @@
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
+import { getCurrentSystemMessage, normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
+import { assertAntigravityPromptByteCountFits } from "../agent/antigravity/prompt-budget.ts";
+import { releaseParkedAntigravitySession } from "../agent/antigravity/live-processes.ts";
+import { antigravityContextPromptBytes } from "./antigravity-provider.ts";
+import { composeInstructions } from "../agent/teacher-agent.ts";
+import { deviceSync } from "./device-sync.ts";
 import {
 	createPracticeAgent,
 	createProberAgent,
 	createTeacherAgent,
+	conversationInstructions,
+	CONVERSATION_TOOL_NAMES,
 	type AgentBuildOptions,
+	type AgentKind,
 	type TeachingAgent,
 } from "../agent/teacher-agent.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
@@ -30,21 +40,24 @@ import {
 import { runPiTurn } from "./pi/ui-stream.ts";
 import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
+import type { JobToolContext } from "../agent/tools/jobs.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { getPluginAgentContributions, getPluginHost } from "./plugins.ts";
-import { preparePluginQuestionSubmission, reconcilePluginQuestionCompatibility, type QuestionTypeResolver } from "./plugin-questions.ts";
+import { preparePluginQuestionPause, preparePluginQuestionSubmission, reconcilePluginQuestionCompatibility, type QuestionTypeResolver } from "./plugin-questions.ts";
 import { searchAvailable, searchProvider } from "./search.ts";
 import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblemSubmissionImageChannels, submissionImagePolicyKey } from "./submission-images.ts";
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
+import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
 	resolveConversationSpec,
 	resolveRoleSpec,
+	type EffectiveSettings,
 } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
@@ -52,18 +65,17 @@ import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts"
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
-import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
+import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow, isLocalAntigravityPromptBudgetFailure } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
-import { composeInstructions } from "../agent/teacher-agent.ts";
-import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
+import { compactManually, ensureCompacted, kickCompaction, compactionThresholdForModel, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
 import { settledTurnResponse } from "./turn-runs.ts";
-import { asAgentMessages, type LhMessage } from "../core/native-messages.ts";
+import { asAgentMessages, newUserMessage, toLlmMessages, type LhMessage } from "../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import {
 	ChatInputError,
@@ -76,7 +88,7 @@ import {
 	type TurnInput,
 } from "../core/input-events.ts";
 import { steerDelivered } from "../core/contracts.ts";
-import type {CallUsage} from "../core/contracts.ts";
+import type { CallUsage, ChatRecord } from "../core/contracts.ts";
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -100,7 +112,10 @@ import type {CallUsage} from "../core/contracts.ts";
 /** Fresh check only at new background-run admission; never cancel a run
  * already in progress when the opt-in is switched off. */
 function connectionBackgroundAllowed(provider: string): boolean {
-	return subscriptionBackgroundAllowed(provider) && (provider !== CLAUDE_CODE_PROVIDER || providerKeyPresent(provider));
+	return (
+		subscriptionBackgroundAllowed(provider) &&
+		((provider !== CLAUDE_CODE_PROVIDER && provider !== ANTIGRAVITY_PROVIDER) || providerKeyPresent(provider))
+	);
 }
 
 function settlementErrorText(error: unknown): string {
@@ -191,6 +206,92 @@ function retentionForSlot(slot: ModelSlotName) {
 	return () => stores.settingsStore.readSettings()?.models?.[slot]?.cacheRetention;
 }
 
+/** Resolve the conversation model and refuse unavailable providers before any chat write. */
+async function conversationModelAccess(chatId: string, record: ChatRecord, effective: EffectiveSettings, backgroundWake = false) {
+	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
+	if (!conversation) {
+		const envelope = modelsNotConfigured(["strong"]);
+		console.info(`[chat ${chatId}] conversation request refused: ${JSON.stringify(envelope)}`);
+		return { response: Response.json(envelope, { status: 503 }) };
+	}
+	if (isSubscriptionProvider(conversation.provider)) {
+		await refreshConnectionCatalog(conversation.provider);
+		if (backgroundWake && !connectionBackgroundAllowed(conversation.provider)) {
+			return { response: Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 }) };
+		}
+	}
+	if (!providerKeyPresent(conversation.provider)) {
+		const envelope = providerKeyMissingEnvelope(conversation.provider, ["strong"]);
+		console.info(`[chat ${chatId}] conversation request refused: ${JSON.stringify(envelope)}`);
+		return { response: Response.json(envelope, { status: 503 }) };
+	}
+	return { conversation };
+}
+
+function conversationModelUnavailable(provider: string): Response {
+	const error = provider === "chatgpt" ? chatGPTStreamError("model catalog")
+		: isSubscriptionProvider(provider) ? nativeSubscriptionError(provider, "model catalog")
+			: "The selected model is unavailable.";
+	return Response.json({ error }, { status: 503 });
+}
+
+export async function handleManualCompaction(chatId: string): Promise<Response> {
+	const notFound = () => Response.json({ error: "Unknown chat" }, { status: 404 });
+	const conflict = () => {
+		const lock = deviceSync().remoteLockFor(chatId);
+		if (lock) return Response.json({ error: `This session is active on ${lock.deviceName} right now.` }, { status: 409 });
+		if (isTurnRunning(chatId) || compactionInFlight(chatId)) {
+			return Response.json({ error: "This session already has a turn or compaction in progress." }, { status: 409 });
+		}
+	};
+	const initial = stores.chatStore.getChat(chatId);
+	if (!initial) return notFound();
+	const blocked = conflict();
+	if (blocked) return blocked;
+	const access = await conversationModelAccess(chatId, initial, effectiveSettings());
+	if (access.response) return access.response;
+	const lateBlocker = conflict();
+	if (lateBlocker) return lateBlocker;
+	const record = stores.chatStore.getChat(chatId);
+	if (!record) return notFound();
+	const effective = effectiveSettings();
+	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
+	if (record.createdAt !== initial.createdAt || record.kind !== initial.kind ||
+		!conversation || JSON.stringify(conversation) !== JSON.stringify(access.conversation)) {
+		return Response.json({ error: "The session or selected model changed. Try compacting again." }, { status: 409 });
+	}
+
+	let engine: PiEngine;
+	try { engine = piEngineForSpec(conversation, false, undefined, retentionForSlot("strong")); }
+	catch { return conversationModelUnavailable(conversation.provider); }
+	const modelId = `${engine.model.provider}:${engine.model.id}`;
+	const capturedConversation = JSON.stringify(conversation);
+	const sync = deviceSync();
+	const kind = record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe";
+	const systemPrompt = conversation.provider === ANTIGRAVITY_PROVIDER
+		? conversationInstructions(kind === "teach" ? "teacher" : kind === "probe" ? "prober" : "practice", engine.model, effective.agent.prompts)
+		: composeInstructions(kind === "practice" ? "practice" : "teacher");
+	const result = await compactManually({
+		chatStore: stores.chatStore,
+		engine,
+		canStart: () => {
+			if (sync.remoteLockFor(chatId)) return false;
+			const current = stores.chatStore.getChat(chatId);
+			return current?.createdAt === record.createdAt && current.kind === record.kind &&
+				JSON.stringify(resolveConversationSpec(current.settings, effectiveSettings().models.strong)) === capturedConversation;
+		},
+		modelId,
+		kind,
+		includeReasoning: effective.compaction.includeReasoning,
+		thresholdTokens: compactionThresholdForModel(effective.compaction.thresholdTokens, engine.model, record.messages, catalogContextLimits().get(modelId)),
+		systemPromptTokens: Math.ceil(systemPrompt.length / 4),
+	}, chatId, () => sync.waitForCurrentCycle());
+	if (result === "not-found") return notFound();
+	if (result === "busy") return conflict() ?? Response.json({ error: "The session changed during compaction. Try again." }, { status: 409 });
+	if (result === "failed") return Response.json({ error: "Context compaction failed. Try again." }, { status: 502 });
+	return Response.json({ ok: true, status: result });
+}
+
 setJobRespawn((jobId) => void jobRunner.runJob(jobId));
 // The learner-filesystem policy (file-access wave): every tool registry is
 // built in this composition root, so the seam is installed here — the
@@ -198,6 +299,61 @@ setJobRespawn((jobId) => void jobRunner.runJob(jobId));
 setFileAccessPolicy(fileAccessPolicy);
 
 /** The route-facing entry: parse {chatId, input} and run one turn. */
+/** A pause's tool result stays adjacent to its calling assistant message
+ *  (the provider shape law); side-question updates go between it and the
+ *  learner's message, exactly where a plain text send would carry them. */
+function resultFirst(appends: readonly LhMessage[], updates: readonly LhMessage[]): LhMessage[] {
+	return [...appends.slice(0, 1), ...updates, ...appends.slice(1)];
+}
+
+function constructConversationAgent(chatId: string, kind: AgentKind, opts: AgentBuildOptions, graphEnabled: boolean): TeachingAgent {
+	const jobs: JobToolContext = {
+		chatId, jobStore: stores.jobStore, searchAvailable,
+		spawn: (job, input) => void jobRunner.runJob(job.id, input),
+	};
+	switch (kind) {
+		case "practice":
+			return createPracticeAgent({
+				chatId,
+				chatStore: stores.chatStore,
+				// Targets validate against the whole current graph, including in pickless sessions.
+				graphNodes: () => stores.graphStore.readNodes(),
+				jobs,
+				...(graphEnabled ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
+			}, opts);
+		case "teacher":
+			return createTeacherAgent({ ...jobs, chatStore: stores.chatStore }, opts);
+		case "prober":
+			return createProberAgent({
+				...jobs,
+				chatStore: stores.chatStore,
+				deliver: (steer) => void deliverJobResult(steer),
+				...(graphEnabled ? { graphStore: stores.graphStore } : {}),
+			}, opts);
+	}
+}
+
+function continuationBytes(chatId: string, engine: PiEngine, messages: readonly AgentMessage[]): number {
+	return antigravityContextPromptBytes(engine.model, normalizeContext({ messages: toLlmMessages(messages) }), {
+		sessionId: chatId,
+		reasoning: engine.level === "off" ? undefined : engine.level,
+		metadata: { lhConversation: true },
+	});
+}
+
+function projectedConversationBytes(chatId: string, engine: PiEngine, agent: TeachingAgent, messages: readonly LhMessage[]): number {
+	const system = getCurrentSystemMessage(agent.state.messages);
+	return continuationBytes(chatId, engine, system ? [system, ...messages] : messages);
+}
+
+/** The submission's appends. A reading-thinking send on a PLUGIN question
+ *  (owner, 2026-11-23) closes it through the server's validated plugin-question
+ *  path as paused; the learner's message follows, as for built-in questions. */
+function appendsFor(record: { messages: LhMessage[] }, input: Parameters<typeof inputAppends>[1]): LhMessage[] {
+	if (input.type === "pause-question" && input.plugin) return [...preparePluginQuestionPause(record, input.plugin), newUserMessage(input.text, input.images)];
+	return inputAppends(record, input);
+}
+
 export async function handleChatRequest(
 	req: Request,
 	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean }) => TeachingAgent,
@@ -242,7 +398,7 @@ export async function handleChatInput(
 	let record = initialRecord;
 
 	const capturedSession = { createdAt: record.createdAt, kind: record.kind };
-	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
+	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "pause-question" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
 	try {
 		assertPluginQuestionInputAllowed(record.messages, input);
 		if (input.type !== "steers") assertNativeSubmissionTarget(record.messages, input);
@@ -257,8 +413,14 @@ export async function handleChatInput(
 		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
 		throw err;
 	}
-	if ((input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && isTurnRunning(chatId))
+	if ((input.type === "plugin-question-answer" || input.type === "plugin-problem-submission" || input.type === "pause-question") && isTurnRunning(chatId))
 		return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
+	// DEVICE SYNC (owner, 2026-11-15): a session mid-turn on ANOTHER device is
+	// read-only here until that turn ends — two devices never write one session.
+	if (input.type !== "steers") {
+		const remoteLock = deviceSync().remoteLockFor(chatId);
+		if (remoteLock) return Response.json({ error: `This session is active on ${remoteLock.deviceName} right now. It opens here when that turn finishes.` }, { status: 409 });
+	}
 	let questionResolver: QuestionTypeResolver | undefined;
 	let problemResolver: ProblemTypeResolver | undefined;
 	if (input.type === "plugin-problem-submission") {
@@ -302,33 +464,9 @@ export async function handleChatInput(
 	// write-ahead persist (nothing durable changes), and every downstream
 	// resolution (jobs/extraction gate per-need on their own tiers).
 	const effective = effectiveSettings();
-	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
-	if (!conversation) {
-		const envelope = modelsNotConfigured(["strong"]);
-		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
-		return Response.json(envelope, { status: 503 });
-	}
-
-	// THE KEY-PRESENCE GATE (provider-key interlude, owner, 2026-09-25): a
-	// pinned model is not enough — its PROVIDER's key must be present, or
-	// the turn dies mid-stream masked to a generic error. Truth is env-first
-	// (providerKeyPresent reads what pi-ai would read at request time), so
-	// an env-shadowed key passes. Same placement discipline as the models
-	// gate: BEFORE beginTurn (no liveness effects) and the write-ahead
-	// persist (nothing durable changes); wake-pipeline turns ride the same
-	// path. The affected tier is strong — the conversation chain's own tier
-	// (a chat.model override still resolves through it).
-	if (isSubscriptionProvider(conversation.provider)) {
-		await refreshConnectionCatalog(conversation.provider);
-		if (input.type === "steers" && !connectionBackgroundAllowed(conversation.provider)) {
-			return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
-		}
-	}
-	if (!providerKeyPresent(conversation.provider)) {
-		const envelope = providerKeyMissingEnvelope(conversation.provider, ["strong"]);
-		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
-		return Response.json(envelope, { status: 503 });
-	}
+	const access = await conversationModelAccess(chatId, record, effective, input.type === "steers");
+	if (access.response) return access.response;
+	const conversation = access.conversation;
 
 	// THE COMPACTION GATE (owner round 14, 2026-10-05 — the structural
 	// ruling: NOTHING model-facing for this chat interleaves with a
@@ -344,6 +482,7 @@ export async function handleChatInput(
 	const tentativeSideIds = new Set<string>();
 	const admittedSideIds = new Set<string>();
 	let preparedSideIds = new Set<string>();
+	let antigravityNewSideIds = new Set<string>();
 	const admitSideContext = () => { for (const id of preparedSideIds) admittedSideIds.add(id); };
 	const lifecycle: SubscriptionDispatchLifecycle = {
 		captured: (scope) => requestCycle?.captured(scope),
@@ -356,12 +495,12 @@ export async function handleChatInput(
 		conversationEngine = piEngineForSpec(conversation, () => callPurpose.background, lifecycle, retentionForSlot("strong"));
 		compactionEngine = piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
 	}
-	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
+	catch { return conversationModelUnavailable(conversation.provider); }
 	const capturedPolicy = submissionImagePolicyKey(conversationEngine);
 	const capturedConversation = JSON.stringify(conversation);
 	try {
 		switch (input.type) {
-			case "text": case "thinking":
+			case "text": case "thinking": case "pause-question":
 				input = { ...input, images: await prepareSubmissionImages(input.images, conversationEngine) };
 				break;
 			case "answer":
@@ -380,8 +519,24 @@ export async function handleChatInput(
 	}
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
-	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
-	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher").length / 4);
+	const thresholdTokens = compactionThresholdForModel(effective.compaction.thresholdTokens, conversationEngine.model, record.messages, contextWindow);
+	const agentKind = record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teacher" : "prober";
+	let pluginContributions: AgentBuildOptions["pluginContributions"];
+	let pluginInstructions: readonly string[] = [];
+	if (conversation.provider === ANTIGRAVITY_PROVIDER && !buildAgent) {
+		try {
+			const factory = await getPluginAgentContributions();
+			// Use one snapshot for both token preflight and the eventual Agent:
+			// plugin factories must not run twice just to measure instructions.
+			const snapshot = factory({ chatId, agent: agentKind }, CONVERSATION_TOOL_NAMES);
+			pluginInstructions = snapshot.instructions;
+			pluginContributions = (context, names) => context.agent === agentKind ? snapshot : factory(context, names);
+		} catch (error) { console.error("[plugins] Agent contributions unavailable:", error); }
+	}
+	const systemPromptText = conversationInstructions(agentKind, conversationEngine.model, effective.agent.prompts, pluginInstructions);
+	const systemPromptTokens = Math.ceil((conversation.provider === ANTIGRAVITY_PROVIDER
+		? systemPromptText
+		: composeInstructions(record.kind === "practice" ? "practice" : "teacher")).length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
@@ -391,15 +546,21 @@ export async function handleChatInput(
 		// Retry's transient SDK prefix omits ALL tail failures. Keep the saved
 		// history in the metadata-only view so omission cannot revive a report
 		// invalidated by a genuine provider failure. New live responses win.
-		const saved = conversation.provider === CLAUDE_CODE_PROVIDER ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
+		const saved =
+			conversation.provider === CLAUDE_CODE_PROVIDER || conversation.provider === ANTIGRAVITY_PROVIDER
+				? stores.chatStore.getChat(chatId)?.messages ?? []
+				: [];
 		const savedIds = new Set(saved.map((message) => message.id));
 		const reportHistory = saved.length ? [...saved, ...live.filter((message) => !savedIds.has(message.id))] : live;
 		const window = sideContextWindow(reportHistory, conversationEngine.model, contextWindow, input.type === "retry");
-		const budget = window === undefined ? thresholdTokens : Math.max(1, window - Math.min(COMPACTION_RESERVE_TOKENS, conversationEngine.model.maxTokens));
+		const budget = window === undefined
+			? effectiveThresholdTokens(effective.compaction.thresholdTokens, undefined)
+			: Math.max(1, window - Math.min(COMPACTION_RESERVE_TOKENS, conversationEngine.model.maxTokens));
 		return projectedContextTokens(live, systemPromptTokens, estimateModel) <= budget;
 	};
 	const sideBudgetError = () => new Error(SIDE_CONTEXT_BUDGET_ERROR);
 	const beforeCompaction = record.messages;
+	let previewAgent: TeachingAgent | undefined;
 	await ensureCompacted(
 		{
 			chatStore: stores.chatStore,
@@ -410,6 +571,15 @@ export async function handleChatInput(
 			includeReasoning: effective.compaction.includeReasoning,
 			thresholdTokens,
 			systemPromptTokens,
+			antigravityContinuationBytes: conversation.provider === ANTIGRAVITY_PROVIDER && !buildAgent
+				? (messages) => {
+					previewAgent ??= constructConversationAgent(chatId, agentKind, {
+						chatId, engine: conversationEngine, pluginContributions,
+						promptSwitches: effective.agent.prompts, toolToggles: effective.agent.tools,
+					}, graphToolsEnabled(effective));
+					return projectedConversationBytes(chatId, conversationEngine, previewAgent, messages);
+				}
+				: undefined,
 			projectMessages: (current) => {
 				try {
 					if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") {
@@ -428,13 +598,13 @@ export async function handleChatInput(
 						const updates = sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) });
 						return updates.length ? [...current.messages, ...updates] : current.messages;
 					}
-					const next = input.type === "steers" ? input.steers.filter((entry) => !steerDelivered(current.messages, entry.id)) : inputAppends(current, input);
+					const next = input.type === "steers" ? input.steers.filter((entry) => !steerDelivered(current.messages, entry.id)) : appendsFor(current, input);
 					const after = [...current.messages, ...next];
 					if (hasUnresolvedQuestion(after)) return current.messages;
 					const updates = sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) }, after);
-					if (!updates.length) return current.messages;
-					const projected = [...current.messages, ...(input.type === "answer" || input.type === "retry-question" ? [...next, ...updates] : [...updates, ...next])];
-					const omitted = input.type === "retry" ? retryDrops(current.messages) : new Set<string>();
+					if (!updates.length && conversation.provider !== ANTIGRAVITY_PROVIDER) return current.messages;
+					const projected = [...current.messages, ...(input.type === "answer" || input.type === "retry-question" ? [...next, ...updates] : input.type === "pause-question" ? resultFirst(next, updates) : [...updates, ...next])];
+					const omitted = input.type === "retry" ? sideBudgetRetryDrops(beforeCompaction, current.messages) ?? retryDrops(current.messages) : new Set<string>();
 					return projected.filter((message) => !omitted.has(message.id));
 				} catch (error) {
 					if (error instanceof ChatInputError) return current.messages; // normal input validation follows the gate
@@ -444,8 +614,7 @@ export async function handleChatInput(
 		},
 		chatId,
 	);
-	let pluginContributions: AgentBuildOptions["pluginContributions"];
-	if (!buildAgent) {
+	if (!buildAgent && conversation.provider !== ANTIGRAVITY_PROVIDER) {
 		try { pluginContributions = await getPluginAgentContributions(); }
 		catch (error) {
 			// Plugin startup failures must not make the native lesson unusable.
@@ -544,7 +713,7 @@ export async function handleChatInput(
 			} else appends = submission.finish({ id: chatId, kind: record.kind, messages: record.messages });
 		} else appends = input.type === "steers"
 			? input.steers.filter((s) => !steerDelivered(record.messages, s.id))
-			: inputAppends(record, input);
+			: appendsFor(record, input);
 	} catch (err) {
 		if (err instanceof ChatInputError) {
 			return Response.json({ error: err.message }, { status: 400 });
@@ -597,7 +766,7 @@ export async function handleChatInput(
 	const sideQuestions = hasUnresolvedQuestion(afterInput) ? [] : sideConversationEntries({
 		messages: record.messages, sideChats: sideContextSnapshots,
 	}, afterInput);
-	const withSideQuestions = input.type === "answer" || input.type === "retry-question" || input.type === "plugin-question-answer" ? [...appends, ...sideQuestions] : [...sideQuestions, ...appends];
+	const withSideQuestions = input.type === "answer" || input.type === "retry-question" || input.type === "plugin-question-answer" ? [...appends, ...sideQuestions] : input.type === "pause-question" ? resultFirst(appends, sideQuestions) : [...sideQuestions, ...appends];
 	const prospective = [...record.messages, ...withSideQuestions].filter((message) => !retryOmissions.has(message.id));
 	const sideContextBlocked = sideQuestions.length > 0 && !fitsSideContext(prospective);
 	// An automatic batch has not been admitted; refuse it without persisting
@@ -700,8 +869,17 @@ export async function handleChatInput(
 			// and already-drained steering have joined it. A pre-queue estimate
 			// cannot authorize this combined payload.
 			preparedSideIds = new Set(messages.map((message) => (message as LhMessage).id).filter((id) => tentativeSideIds.has(id)));
+			// Check the exact SDK request before recording delivery, using the
+			// same ACP route and byte limit that the stream will enforce.
+			if (conversation.provider === ANTIGRAVITY_PROVIDER) {
+				antigravityNewSideIds = new Set([...preparedSideIds].filter((id) => !admittedSideIds.has(id)));
+				if (antigravityNewSideIds.size > 0) {
+					try { assertAntigravityPromptByteCountFits(continuationBytes(chatId, engine, messages)); }
+					catch (error) { pendingSideBudgetError = error instanceof Error ? error : new Error(String(error)); }
+				}
+			}
 			if (pendingSideBudgetError || (preparedSideIds.size > 0 && !fitsSideContext(messages as readonly LhMessage[]))) {
-				pendingSideBudgetError = sideBudgetError();
+				pendingSideBudgetError ??= sideBudgetError();
 				const rejected = new Set([...tentativeSideIds].filter((id) => !admittedSideIds.has(id)));
 				// Only unadmitted reference entries are withdrawn from transient
 				// loop state. No saved prefix, learner steer or completed tool is removed.
@@ -748,63 +926,10 @@ export async function handleChatInput(
 	// split, no plan/question/job tools; the whole registry is
 	// problem + conclude. buildAgent stays honored (the test seam is
 	// uniform across kinds).
-	const constructed: TeachingAgent = buildAgent
+	const constructed = buildAgent
 		? buildAgent({ ...agentOpts, teaching })
-		: record.kind === "practice"
-			? createPracticeAgent(
-					{
-						chatId,
-						chatStore: stores.chatStore,
-						// TARGET VALIDATION (owner round 9): the practice tools read the
-						// WHOLE graph fresh per pose — targets validate against every
-						// proposition, not just the session's picks (pickless sessions
-						// and future graph-tools poses stay valid).
-						graphNodes: () => stores.graphStore.readNodes(),
-						// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
-						// (same runner/gating as the teacher's — research honestly
-						// absent when no engine is live) and the map readers behind
-						// the SAME settings gate as the prober's.
-						jobs: {
-							chatId,
-							jobStore: stores.jobStore,
-							spawn: (job, input) => void jobRunner.runJob(job.id, input),
-							searchAvailable,
-						},
-						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
-					},
-					agentOpts,
-				)
-			: teaching
-			? createTeacherAgent(
-					{
-						chatId,
-						chatStore: stores.chatStore,
-						jobStore: stores.jobStore,
-						spawn: (job, input) => void jobRunner.runJob(job.id, input),
-						// The registry drop's signal (2026-09-20): no live engine
-						// = no research tool in the teacher's registry.
-						searchAvailable,
-					},
-					agentOpts,
-				)
-			: createProberAgent(
-					{
-						chatId,
-						chatStore: stores.chatStore,
-						deliver: (steer) => void deliverJobResult(steer),
-						// Fix wave (2026-09-20): the prober carries research + pdf
-						// dispatch (owner ruling — phase-omnipresent), so its ctx
-						// needs the same job wiring as the teacher's.
-						jobStore: stores.jobStore,
-						spawn: (job, input) => void jobRunner.runJob(job.id, input),
-						searchAvailable,
-						// The map reader (wave 7): the prober reads the learner's
-						// knowledge graph through tools when the gate opens —
-						// graph master switch AND the agent.graphTools toggle.
-						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
-					},
-					agentOpts,
-				);
+		: constructConversationAgent(chatId, record.kind === "practice" ? "practice" : teaching ? "teacher" : "prober", agentOpts, graphToolsEnabled(effective));
+	if (conversation.provider !== ANTIGRAVITY_PROVIDER) void releaseParkedAntigravitySession(chatId);
 
 	// A test-injected agent gets no usage collector (tests assert the
 	// transcript, not the money channel); when it's ours, usage flows through
@@ -880,6 +1005,13 @@ export async function handleChatInput(
 				// Retry's saved record still includes its earlier failed attempts.
 				// Unadmitted reference entries cannot become delivery watermarks
 				// merely because a local/provider refusal settled the running turn.
+				// A persisted ACP checkpoint can disappear between validation and
+				// dispatch. If the cold fallback was refused locally, these latest
+				// side entries are still pending. Earlier admitted steps stay saved.
+				const finalAssistant = turnMessages.findLast((message) => message.role === "assistant") as LhMessage | undefined;
+				if (antigravityNewSideIds.size > 0 && finalAssistant && isLocalAntigravityPromptBudgetFailure(finalAssistant)) {
+					for (const id of antigravityNewSideIds) admittedSideIds.delete(id);
+				}
 				const admittedMessages = turnMessages.filter((message) => !tentativeSideIds.has((message as LhMessage).id) || admittedSideIds.has((message as LhMessage).id));
 				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
@@ -939,7 +1071,9 @@ export async function handleChatInput(
 				// beneath-threshold record is a silent no-op. Skipped under
 				// tests (the extraction precedent — scripted chats are
 				// fixtures; the service itself is pinned directly).
-				if (process.env.NODE_ENV !== "test" && !pendingSideBudgetError && (!requestCycle || requestCycle.dispatched))
+				const lastAssistant = stamped.findLast((message) => message.role === "assistant");
+				const localByteFailure = lastAssistant && isLocalAntigravityPromptBudgetFailure(lastAssistant);
+				if (process.env.NODE_ENV !== "test" && !pendingSideBudgetError && !localByteFailure && (!requestCycle || requestCycle.dispatched))
 					kickCompaction(() => {
 						const fresh = effectiveSettings();
 						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
@@ -949,6 +1083,10 @@ export async function handleChatInput(
 						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
 						const freshRecord = stores.chatStore.getChat(chatId);
 						if (!freshRecord) return null;
+						const freshKind = freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teacher" : "prober";
+						// A phase change needs a fresh plugin snapshot. Let the next
+						// preflight obtain it rather than budgeting the former role.
+						if (spec.provider === ANTIGRAVITY_PROVIDER && freshKind !== agentKind) return null;
 						return {
 							chatStore: stores.chatStore,
 							engine: kickEngine,
@@ -956,11 +1094,22 @@ export async function handleChatInput(
 							modelId: kickModelId,
 							kind: freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teach" : "probe",
 							includeReasoning: fresh.compaction.includeReasoning,
-							thresholdTokens: effectiveThresholdTokens(
-								fresh.compaction?.thresholdTokens,
+							thresholdTokens: compactionThresholdForModel(
+								fresh.compaction.thresholdTokens,
+								kickEngine.model,
+								freshRecord.messages,
 								catalogContextLimits().get(kickModelId),
 							),
-							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher").length / 4),
+							antigravityContinuationBytes: spec.provider === ANTIGRAVITY_PROVIDER && !buildAgent
+								? (messages) => {
+									// An open question has no learner result yet. Check the real
+									// request at preflight instead of sizing a synthesized result.
+									return hasUnresolvedQuestion(messages) ? 0 : projectedConversationBytes(chatId, kickEngine, constructed, messages);
+								}
+								: undefined,
+							systemPromptTokens: Math.ceil((spec.provider === ANTIGRAVITY_PROVIDER
+								? conversationInstructions(freshKind, kickEngine.model, fresh.agent.prompts, pluginInstructions)
+								: composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher")).length / 4),
 						};
 					}, chatId);
 			},

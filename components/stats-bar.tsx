@@ -1,24 +1,26 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
-import { CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
+import { createPortal } from "react-dom";
+import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, contextWindowForModel, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
-import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model-picker";
+import { ModelControl, catalogLimits, useModelCatalog, type ModelControlInitial } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
+import { useInteractionLayers } from "@/components/interaction-layers";
 
 export function formatContextMeasurement(tokens: number | null, limit: number | null): string {
 	const numerator = tokens === null ? "?" : formatTokens(tokens);
 	return limit === null ? numerator : `${numerator} / ${formatTokens(limit)}`;
 }
 
-/** CLI aliases have no global catalog limit: only this session's matching
- * response can supply a denominator. Other providers keep their catalog join. */
+/** Antigravity's catalog carries the native limit; its session updates carry
+ * the nominal window. Claude Code reports its effective limit per session. */
 export function contextLimitForModel(model: string | undefined, limits: ReadonlyMap<string, number> | undefined,
 	cliWindow: ReturnType<typeof cliContextWindowOf> = null): number | null {
 	if (!model) return null;
-	if (model.startsWith(`${CLAUDE_CODE_PROVIDER}:`)) return cliWindow?.model === model ? cliWindow.tokens : null;
-	return limits?.get(model) ?? null;
+	const report = model.startsWith(`${ANTIGRAVITY_PROVIDER}:`) ? null : cliWindow;
+	return contextWindowForModel(model, limits?.get(model), report) ?? null;
 }
 
 /**
@@ -36,8 +38,8 @@ export function contextLimitForModel(model: string | undefined, limits: Readonly
  * calculator. Missing cost stays "—", never fake zero. Context is a separate
  * completed-conversation measurement, never a money-log/summarizer fold or
  * transcript estimate. Its denominator follows the selected model, from the
- * catalog or the session's CLI report; model changes preserve the numerator.
- * Successful compaction clears the numerator and any old CLI report.
+ * catalog or Claude Code's session report; model changes preserve the numerator.
+ * Successful compaction clears the numerator and Claude Code's old report.
  */
 export function StatsBar({
 	turns,
@@ -46,6 +48,7 @@ export function StatsBar({
 	pricing,
 	dictationSlot,
 	chatId,
+	initialModelControl,
 	leadingSlot,
 	onModelChange,
 }: {
@@ -58,6 +61,7 @@ export function StatsBar({
 	 *  record; absent on the draft surfaces, where it binds the strong
 	 *  slot (the new-session default). */
 	chatId?: string;
+	initialModelControl?: ModelControlInitial;
 	/** The same effective identity the visible model control owns. */
 	onModelChange?: (model: string | undefined) => void;
 	/** The dictation strip (STT wave, 2026-09-17): the row's middle is dead
@@ -80,9 +84,11 @@ export function StatsBar({
 	// stats round 1): close on any pointerdown outside the bar or on Escape.
 	const barRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
-	const popupLayer = usePopoverDismiss(barRef, open && !!(chatId || turns.length), () => setOpen(false), { layerRootRef: panelRef });
-	// The picker reports its effective selection. CLI windows are session-
-	// scoped; unknown metadata always means usage-only, never a guessed maximum.
+	const controller = useInteractionLayers();
+	const popupLayer = usePopoverDismiss(barRef, open && !!(chatId || turns.length), () => setOpen(false), { layerRootRef: panelRef, insideRef: panelRef });
+	const anchorName = `--lh-stats-${popupLayer.id.replace(/[^a-zA-Z0-9-]/g, "")}`;
+	const portal = open ? controller.getPortalContainer(barRef.current) : null;
+	// The picker reports its effective selection. Unknown limits show usage only.
 	const { catalog } = useModelCatalog();
 	const limits = useMemo(() => (catalog ? catalogLimits(catalog) : undefined), [catalog]);
 	const limit = contextLimitForModel(selectedModel, limits, cliContextWindow);
@@ -93,7 +99,7 @@ export function StatsBar({
 	// otherwise "—" (never a fake $0.0000).
 	const pricedCount = turns.length - unpriced - subscription;
 	const providers = pricing?.subscriptionProviders ?? subscriptionLabels(turns.map((turn) => turn.model));
-	const cliBilled = turns.some((turn) => turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`));
+	const cliBilled = turns.some((turn) => turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || turn.model.startsWith(`${ANTIGRAVITY_PROVIDER}:`));
 	const costLabel = planCostLabel(pricedCount > 0 ? cost : null, cliBilled ? [...providers, "CLI"] : providers);
 
 	return (
@@ -117,7 +123,7 @@ export function StatsBar({
 			{/* The left side: the session-data summary — only once a session
 			    exists (turns). Pre-chat renders nothing (see the header). */}
 			{(chatId || turns.length > 0) && (
-			<div ref={barRef} className="relative">
+			<div ref={barRef} style={{ anchorName }}>
 				{/* No tooltip — the numbers describe themselves and the popover
 			    speaks on click (owner, subtlety round 2026-09-25). */}
 			<button
@@ -133,12 +139,12 @@ export function StatsBar({
 				<span aria-hidden>·</span>
 				<span data-testid="stats-cost">{costLabel}</span>
 			</button>
-				{open && (
+				{portal && createPortal(
 					<div
 						ref={panelRef}
 						data-testid="stats-detail"
-						style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
-						className="absolute bottom-full left-1/2 mb-1.5 w-72 -translate-x-1/2 rounded-xl border bg-card p-3 text-xs shadow-xl"
+						style={{ positionAnchor: anchorName, zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
+						className="lh-stats-detail mb-1.5 rounded-xl border bg-card p-3 text-xs text-muted-foreground shadow-xl"
 					>
 						<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 							Session stats
@@ -186,7 +192,7 @@ export function StatsBar({
 												</span>
 												<span className="flex shrink-0 items-center gap-2 tabular-nums text-card-foreground">
 													<span className="text-muted-foreground">{turn.steps.length} steps</span>
-													<span>{turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) ? "CLI" : subscriptionLabel(turn.model) ?? (c === null ? "—" : formatUsd(c))}</span>
+													<span>{turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || turn.model.startsWith(`${ANTIGRAVITY_PROVIDER}:`) ? "CLI" : subscriptionLabel(turn.model) ?? (c === null ? "—" : formatUsd(c))}</span>
 												</span>
 											</li>
 										);
@@ -194,7 +200,8 @@ export function StatsBar({
 								</ul>
 							</>
 						)}
-					</div>
+					</div>,
+					portal,
 				)}
 			</div>
 			)}
@@ -207,7 +214,7 @@ export function StatsBar({
 			{/* The model + thinking control — one controller for the conversation
 			    agents (prober/teacher); the record's `turns` above still folds
 			    the ACTUAL models billed, regardless of what the picker says. */}
-			<ModelControl chatId={chatId} onModelChange={modelChanged} />
+			<ModelControl chatId={chatId} initial={initialModelControl} onModelChange={modelChanged} />
 		</div>
 	);
 }

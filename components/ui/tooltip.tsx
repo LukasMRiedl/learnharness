@@ -284,7 +284,10 @@ const TooltipContent = React.forwardRef<HTMLDivElement, ContentProps>(function T
   React.useSyncExternalStore(controller?.subscribe ?? noSubscribe, controller?.getSnapshot ?? emptySnapshot, emptySnapshot)
   const [body, setBody] = React.useState<HTMLElement | null>(null)
   React.useLayoutEffect(() => { setBody(document.body) }, [])
-  const container = body && (controller?.getPortalContainer(context.trigger, controller.ownerOf(context.trigger)?.id ?? ownerId) ?? body)
+  const fullscreen = context.trigger?.ownerDocument.fullscreenElement
+  const container = body && (fullscreen?.contains(context.trigger)
+    ? fullscreen
+    : controller?.getPortalContainer(context.trigger, controller.ownerOf(context.trigger)?.id ?? ownerId) ?? body)
   if (!container) return null
   return createPortal(<Presence present={!!forceMount || context.open}><PositionedContent {...props} ref={forwardedRef} /></Presence>, container)
 })

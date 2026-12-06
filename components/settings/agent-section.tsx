@@ -392,7 +392,7 @@ export function AgentSection({
 	/** Writes the whole compaction section (replace-PUT discipline). */
 	onCompactionChange: (next: CompactionSettings) => boolean | Promise<boolean>;
 }) {
-	const { catalog: body, failed: catalogFailed, refresh: refreshCatalog } = useModelCatalog();
+	const { catalog: body, failed: catalogFailed, refresh: refreshCatalog } = useModelCatalog(true);
 	const catalog = body?.models;
 	const slots = body?.slots;
 	/** The live search state (/api/search) — the row's reason line. */
@@ -926,18 +926,17 @@ export function AgentSection({
 			<SettingsGroup label="Context" testid="group-context">
 				<SettingsRow
 					label="Compaction threshold"
-					hint={`${resolvedCompaction.thresholdTokens} tok`}
+					hint={resolvedCompaction.thresholdTokens === undefined ? "Auto · 90% of model window" : `${resolvedCompaction.thresholdTokens} tok`}
 					testid="compaction-row-threshold"
 				>
 					<CommitInput
 						type="number"
 						value={String(compaction?.thresholdTokens ?? "")}
-						placeholder={String(resolvedCompaction.thresholdTokens)}
+						placeholder="Auto"
 						ariaLabel="compaction threshold"
 						testid="input-compaction-threshold"
 						onCommit={(v) => {
-							// Empty = factory default (the budget row's discipline):
-							// absence is the unset for numbers.
+							// Clearing a manual value restores the model-relative threshold.
 							if (v === "") {
 								return onCompactionChange({ ...compaction, thresholdTokens: undefined });
 							}

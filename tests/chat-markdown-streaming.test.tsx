@@ -17,7 +17,11 @@ test("the real transcript repairs only the arriving Markdown part, and finishes 
 		writer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type, message })}\n\n`));
 	});
 	const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
-	Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+	const savedIntersectionObserver = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
+	Object.assign(globalThis, {
+		ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+		IntersectionObserver: class { observe() {} disconnect() {} },
+	});
 	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
 	try {
 		fixture = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Markdown fixture" initialMessages={messages} initiallyInFlight />, {
@@ -71,5 +75,6 @@ test("the real transcript repairs only the arriving Markdown part, and finishes 
 		// The fixture unmount detaches the consume; unblock the synthetic reader.
 		try { writer.close(); } catch { /* already cancelled by the reader */ }
 		if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver); else Reflect.deleteProperty(globalThis, "ResizeObserver");
+		if (savedIntersectionObserver) Object.defineProperty(globalThis, "IntersectionObserver", savedIntersectionObserver); else Reflect.deleteProperty(globalThis, "IntersectionObserver");
 	}
 });

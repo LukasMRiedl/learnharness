@@ -66,6 +66,19 @@ export { NATIVE_SUBSCRIPTIONS } from "./contracts/subscriptions.ts";
 export type { NativeSubscriptionProviderId, NativeSubscriptionLogicalId, NativeSubscriptionStatus, NativeSubscriptionSnapshot, NativeSubscriptionScope, NativeSubscriptionControlBridge, SubscriptionInteraction, SubscriptionPrompt } from "./contracts/subscriptions.ts";
 export * from "./cost-summary.ts";
 export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, type ClaudeCodeStatus } from "./contracts/claude-code.ts";
+export {
+	ANTIGRAVITY_PROVIDER,
+	ANTIGRAVITY_MINIMUM_CLI_VERSION,
+	ANTIGRAVITY_MANAGED_VERSION,
+	type AntigravitySettings,
+	type AntigravityRuntimeSource,
+	type AntigravityInstallPhase,
+	type AntigravityInstallProgress,
+	type AntigravityAuthPhase,
+	type AntigravityAuthState,
+	type AntigravityModelsStatus,
+	type AntigravityStatus,
+} from "./contracts/antigravity.ts";
 export * from "./fuzzy.ts";
 // settings.ts + settings-resolution.ts (settings-storage wave, 2026-09-19):
 // the user-settings record's shape/sanitizer (pure) and its fully-resolved
@@ -99,6 +112,7 @@ export * from "./coverage.ts";
 // ONE session→markdown formatter — the extractor's view and the user-facing
 // export share it. Pure, browser-safe.
 export * from "./session-markdown.ts";
+export { packSessionMessages, SESSION_VIEW_MEDIA_TYPE, unpackSessionMessages, type SessionViewMessage } from "./session-view-messages.ts";
 // side-chat.ts (shared side conversations): ask-input validation,
 // thread lookup and the side model's lesson document. Pure, browser-safe.
 export * from "./side-chat.ts";
@@ -111,3 +125,8 @@ export * from "./plugin-submissions.ts";
 export type * from "./plugin-ui.ts";
 export type * from "./plugin-tree.ts";
 export * from "./plugin-agents.ts";
+
+// Device Sync (owner, 2026-11-15): the client contract + endpoint setup commands.
+export * from "./device-sync.ts";
+export * from "./endpoint-commands.ts";
+export * from "./cheatsheet.ts";

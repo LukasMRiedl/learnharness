@@ -32,6 +32,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { CacheRetention } from "@earendil-works/pi-ai";
 import { AUTH_PROVIDER_KEYS } from "./auth-keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
+import { ANTIGRAVITY_PROVIDER, type AntigravitySettings } from "./contracts/antigravity.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
@@ -169,10 +170,16 @@ const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Provid
 /** The tail before the section was renamed; job records saved then still carry it. */
 const LEGACY_PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
 const CLAUDE_CODE_UNAVAILABLE = "Claude Code is unavailable. Enable and set it up in Settings → Providers.";
+const ANTIGRAVITY_UNAVAILABLE = "Antigravity is unavailable. Enable and set it up in Settings → Providers.";
 export function providerKeyMissing(provider: string, slots: ModelSlotName[]): ProviderKeyMissing {
 	const label = AUTH_PROVIDER_KEYS.find((p) => p.id === provider)?.label ?? provider;
 	return {
-		error: provider === CLAUDE_CODE_PROVIDER ? CLAUDE_CODE_UNAVAILABLE : `No ${label} ${PROVIDER_KEY_MISSING_TAIL}`,
+		error:
+			provider === CLAUDE_CODE_PROVIDER
+				? CLAUDE_CODE_UNAVAILABLE
+				: provider === ANTIGRAVITY_PROVIDER
+					? ANTIGRAVITY_UNAVAILABLE
+					: `No ${label} ${PROVIDER_KEY_MISSING_TAIL}`,
 		code: PROVIDER_KEY_MISSING_CODE,
 		provider,
 		slots,
@@ -183,7 +190,7 @@ export function providerKeyMissing(provider: string, slots: ModelSlotName[]): Pr
  * scary-error) — the envelope's home module owns the string so the
  * writer and the matcher can never drift. */
 export function isProviderKeyRefusal(error: string | undefined): boolean {
-	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE);
+	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE || error === ANTIGRAVITY_UNAVAILABLE);
 }
 /** The typed throw for in-process seams (extraction pipeline) — the
  * ProviderKeyMissing sibling of ModelsNotConfiguredError: callers catch
@@ -343,6 +350,9 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
+	/** Ask before the reading box's send pauses a question (default ON).
+	 *  "Don't ask again" turns it off for good (owner, 2026-11-16). */
+	confirmPauseQuestion?: boolean;
 }
 
 /** One app-wide dictation preference, shared by every composer. */
@@ -515,11 +525,8 @@ export interface GraphSettings {
 /**
  * COMPACTION (owner round 14, 2026-10-05): the context-fitting mechanic's
  * user-facing controls: the trigger threshold and opt-in reasoning accounting.
- * The effective trigger is min(this, model contextWindow − 16k reserve)
- * (owner ruling: on big models the setting rules; on small ones the
- * window rules before the provider overflows).
- *
- * FACTORY DEFAULT 150_000 (owner ruling).
+ * An absent threshold selects Auto, resolved against the session model.
+ * A numeric threshold is capped by the model window minus the reserve.
  *
  * FLOOR 32_000 (implementer's call, the chunk-budget discipline): below
  * the kept tail (20k) + a summary the chat would re-compact every turn —
@@ -541,6 +548,8 @@ export interface UserSettings {
 	dictation?: DictationSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
+	/** Explicit app-wide opt-in + optional binary override; absent/invalid is off. */
+	antigravity?: AntigravitySettings;
 	agent?: AgentSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
@@ -582,13 +591,13 @@ export interface FactorySettings {
 		expandByDefault: Record<DisclosureKind, boolean>;
 	};
 	graph: Required<GraphSettings>;
-	compaction: Required<CompactionSettings>;
+	compaction: { includeReasoning: boolean };
 }
 
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true },
+	general: { autoUpdate: true, confirmPauseQuestion: true },
 	dictation: { language: "en" },
 	appearance: {
 		theme: "default",
@@ -607,7 +616,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		) as Record<DisclosureKind, boolean>,
 	},
 	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
-	compaction: { thresholdTokens: 150_000, includeReasoning: false },
+	compaction: { includeReasoning: false },
 };
 
 /** The chunk budget's validated floor (GraphSettings.extractionChunkTokens
@@ -642,6 +651,8 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
+	const confirmPauseQuestion = boolOrDrop(raw.confirmPauseQuestion);
+	if (confirmPauseQuestion !== undefined) out.confirmPauseQuestion = confirmPauseQuestion;
 	return out;
 }
 
@@ -948,6 +959,20 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 		out.claudeCode = raw !== null && typeof raw === "object" && !Array.isArray(raw)
 			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
 			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+	}
+	if (r.antigravity !== undefined) {
+		const raw = r.antigravity;
+		if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+			const rec = raw as Record<string, unknown>;
+			const antigravity: AntigravitySettings = {};
+			if (typeof rec.enabled === "boolean") antigravity.enabled = rec.enabled;
+			if (typeof rec.binaryPath === "string" && !rec.binaryPath.includes("\0") && rec.binaryPath.trim()) {
+				antigravity.binaryPath = rec.binaryPath.trim();
+			}
+			out.antigravity = antigravity;
+		} else {
+			out.antigravity = {};
+		}
 	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);

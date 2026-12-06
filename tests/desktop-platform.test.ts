@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { describe, it } from "node:test";
@@ -11,6 +11,11 @@ const require = createRequire(import.meta.url);
 const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url));
 const mainSource = readFileSync(mainFile, "utf8");
 const mainRequire = createRequire(mainFile);
+
+function desktopTestRequire(id: string) {
+	if (id === "./sync-ipc.cjs") return { attachSyncChild() { throw new Error("Desktop VM tests never start a sync child"); } };
+	return mainRequire(id);
+}
 
 /** Decline the single-instance lock so normal boot never spawns a server.
  * Then call the REAL createWindow with a stub Electron API and inspect its
@@ -29,7 +34,7 @@ function windowOptions(platform: string, env: Record<string, string> = {}, repor
 		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 	};
 	const context = {
-		require: (id: string) => id === "electron" ? electron : mainRequire(id),
+		require: (id: string) => id === "electron" ? electron : desktopTestRequire(id),
 		process: { platform, argv: [], env, on() {} },
 		__dirname: dirname(mainFile),
 	};
@@ -72,7 +77,7 @@ describe("desktop development startup", () => {
 					assert.equal(options.signal.aborted, false);
 					return new Promise<void>(resolve => { respond = resolve; });
 				} };
-				return mainRequire(id);
+				return desktopTestRequire(id);
 			},
 			process: { platform: "linux", argv: [], env: { LH_DEV_URL: devUrl }, on() {} },
 			AbortController,
@@ -127,14 +132,15 @@ describe("desktop appearance boot and IPC", () => {
 					bootDirectory = directory; return { mode: "light", background: "#faf9f5" };
 				} };
 				if (id === "./dev-server-readiness.cjs") return { waitForDevServer: async () => {} };
-				return mainRequire(id);
+				return desktopTestRequire(id);
 			},
 			process: { platform: "win32", argv: [], env: { LH_DEV_URL: origin, LH_DATA_DIR: "/fixture/server-data" }, on() {} },
 			AbortController, URL, __dirname: dirname(mainFile),
 		};
 		runInNewContext(mainSource, context, { filename: mainFile });
 		await runInNewContext("main()", context);
-		assert.equal(bootDirectory, "/fixture/server-data");
+		const dataDirectory = resolve("/fixture/server-data");
+		assert.equal(bootDirectory, dataDirectory);
 		assert.equal(nativeTheme.themeSource, "light");
 		const win = windows[0]!;
 		assert.equal(win.options.backgroundColor, "#faf9f5");
@@ -157,7 +163,7 @@ describe("desktop appearance boot and IPC", () => {
 		await openFolder(trusted, "/fixture/ignored-renderer-path");
 		isDirectory = false;
 		await assert.rejects(openFolder(trusted), /Could not open/);
-		assert.deepEqual(opened, ["/fixture/server-data/plugins"]);
+		assert.deepEqual(opened, [join(dataDirectory, "plugins")]);
 	});
 });
 
@@ -229,7 +235,7 @@ describe("desktop window chrome", () => {
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), context);
 		assert.equal(bridge.platform, "win32");
 		assert.deepEqual(Object.keys(bridge).sort(), [
-			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom", "installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "setAppearance", "subscriptions", "takeStartupMessage",
+			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom", "installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "saveCheatSheetPdf", "setAppearance", "subscriptions", "takeStartupMessage",
 		]);
 		const appearance = { mode: "light", background: "#eeeeee" };
 		(bridge.setAppearance as (a: unknown) => void)(appearance);
@@ -281,10 +287,12 @@ describe("desktop packaging policy", () => {
 		await validateConfiguration(config, { isEnabled: false });
 	});
 
-	it("ships Mac arm64, Windows NSIS x64, and both Linux x64 channels", () => {
+	it("ships Mac arm64, Windows NSIS x64 (arm64 via nsis:arm64), and both Linux x64 channels", () => {
 		assert.deepEqual(config.mac.target, [
 			{ target: "dmg", arch: ["arm64"] }, { target: "zip", arch: ["arm64"] },
 		]);
+		// x64 stays the only default: ARM64 is built explicitly with
+		// `--win nsis:arm64` (listing both makes arch flags build both).
 		assert.deepEqual(config.win.target, [{ target: "nsis", arch: ["x64"] }]);
 		assert.equal(config.win.signExecutable, false);
 		assert.equal(config.win.verifyUpdateCodeSignature, false);
@@ -314,7 +322,7 @@ describe("workflow action versions", () => {
 			const workflow = yaml.load(readFileSync(new URL(`../.github/workflows/${filename}`, import.meta.url), "utf8"));
 			const expected = ["actions/checkout@v7", "actions/setup-node@v7"];
 			if (filename === "release.yml") {
-				expected.push("actions/github-script@v9", "actions/upload-artifact@v7", "maxim-lobanov/setup-xcode@v1");
+				expected.push("actions/github-script@v9", "actions/upload-artifact@v7", "actions/download-artifact@v8", "maxim-lobanov/setup-xcode@v1");
 			}
 			const observed = new Set<string>();
 			for (const job of Object.values(workflow.jobs)) {
@@ -360,17 +368,17 @@ describe("desktop release workflow", () => {
 	type Release = { id: number; tag_name: string; draft: boolean };
 
 	/** Execute the REAL action script with an in-memory GitHub API. */
-	async function prepareDraft(releases: Release[]) {
+	async function prepareDraft(releases: Release[], repoId = { owner: "test-owner", repo: "test-repo" }) {
 		const created: Record<string, unknown>[] = [];
 		const listReleases = () => {};
 		await runInNewContext(`(async () => { ${script} })()`, {
-			context: { repo: { owner: "test-owner", repo: "test-repo" }, ref: "refs/tags/v0.3.0" },
+			context: { repo: repoId, ref: "refs/tags/v0.3.0" },
 			core: { info() {} },
 			github: {
 				paginate: async (method: unknown, options: unknown) => {
 					assert.equal(method, listReleases);
 					assert.deepEqual(JSON.parse(JSON.stringify(options)), {
-						owner: "test-owner", repo: "test-repo", per_page: 100,
+						...repoId, per_page: 100,
 					});
 					return releases;
 				},
@@ -423,10 +431,34 @@ describe("desktop release workflow", () => {
 		assert.equal(ciMac?.os, "macos-15", "ordinary CI keeps older macOS build/boot coverage");
 	});
 
-	it("creates exactly one unpublished draft when none matches", async () => {
-		assert.deepEqual(await prepareDraft([{ id: 9, tag_name: "v0.2.0", draft: false }]), [{
-			owner: "test-owner", repo: "test-repo", tag_name: "v0.3.0", name: "0.3.0", draft: true,
+	it("creates exactly one unpublished draft when none matches (the original repo: no notes)", async () => {
+		const upstream = { owner: "amosblomqvist", repo: "learnharness" };
+		assert.deepEqual(await prepareDraft([{ id: 9, tag_name: "v0.2.0", draft: false }], upstream), [{
+			owner: "amosblomqvist", repo: "learnharness", tag_name: "v0.3.0", name: "0.3.0", draft: true,
 		}]);
+	});
+
+	it("gives a fork's draft the AGPL credit notice and a link to this build's source", async () => {
+		const [created] = await prepareDraft([{ id: 9, tag_name: "v0.2.0", draft: false }]);
+		assert.ok(created);
+		const { body, ...rest } = created as Record<string, unknown> & { body: string };
+		assert.deepEqual(rest, { owner: "test-owner", repo: "test-repo", tag_name: "v0.3.0", name: "0.3.0", draft: true });
+		assert.match(body, /Unofficial fork of \[LearnHarness\]\(https:\/\/github\.com\/amosblomqvist\/learnharness\)\*\* by Amos Blomqvist, maintained by test-owner/);
+		assert.match(body, /Licensed AGPL-3\.0-only, like the original/);
+		assert.match(body, /NOTICE\.md\]\(https:\/\/github\.com\/test-owner\/test-repo\/blob\/v0\.3\.0\/NOTICE\.md\)/);
+		assert.match(body, /Source code for this build:\*\* tag \[v0\.3\.0\]\(https:\/\/github\.com\/test-owner\/test-repo\/tree\/v0\.3\.0\)/);
+		assert.match(body, /macOS build is unsigned and not notarized/);
+	});
+
+	it("signs and notarizes macOS only in the original repo; forks publish it unsigned", () => {
+		const step = (name: string) => packaging.steps.find((candidate) => (candidate as { name?: string }).name === name) as Step | undefined;
+		for (const name of ["Validate macOS release secrets", "Signed and notarized macOS release → draft"]) {
+			assert.match(step(name)?.if ?? "", /github\.repository == 'amosblomqvist\/learnharness'/, name);
+		}
+		const fork = step("Unsigned macOS release → draft (forks)");
+		assert.match(fork?.if ?? "", /github\.repository != 'amosblomqvist\/learnharness'/);
+		assert.match(fork?.run ?? "", /--publish always -c\.mac\.notarize=false/);
+		assert.equal(fork?.env?.CSC_IDENTITY_AUTO_DISCOVERY, "false");
 	});
 
 	it("reuses an existing draft without creating another", async () => {

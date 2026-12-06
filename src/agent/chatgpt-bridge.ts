@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import { onWebSubscriptionPacket, webSubscriptionRequest, webSubscriptionsEnabled } from "./subscription-runtime.ts";
 import type { ChatGPTStatus } from "../core/contracts/chatgpt.ts";
@@ -85,7 +88,7 @@ export function chatGPTConnected(): boolean { const s = chatGPTStatus(); return 
 export function chatGPTBackgroundAllowed(): boolean { const s = chatGPTStatus(); return chatGPTConnected() && s.allowBackgroundUse === true; }
 export function onChatGPTChange(listener: () => void): () => void { bridge().listeners.add(listener); return () => { bridge().listeners.delete(listener); }; }
 export function chatGPTModels(): Model<"openai-responses">[] { return bridge().models; }
-export function chatGPTModel(id: string): Model<"openai-responses"> | undefined { return chatGPTModels().find((m) => m.id === id); }
+export function chatGPTModel(id: string): Model<"openai-responses"> | undefined { return chatGPTModels().find(model => model.id === id); }
 export function chatGPTScope(selectedModelId: string): AdmissionScope {
  const state = bridge();
  if (!chatGPTConnected() || !state.catalogAccount || state.catalogAccount !== state.status.activeId || !chatGPTModel(selectedModelId)) throw new Error("ChatGPT account model catalog is unavailable");
@@ -119,14 +122,16 @@ export async function refreshChatGPTModels(supported: Model<"openai-responses">[
  const sequence = ++state.catalogRequest;
  const completion = (async () => {
   try {
-   const value = await chatGPTRequest<ModelsValue>("models", { notifyCatalogReaders });
+   const [value, windows] = await Promise.all([chatGPTRequest<ModelsValue>("models", { notifyCatalogReaders }), codexContextWindows()]);
    if (sequence !== state.catalogRequest || !validStamp(value)) return;
    acceptStatus(state, value);
    if (value.epoch !== state.stamp.epoch || value.authorityRevision !== state.stamp.authorityRevision || value.accountId !== state.status.activeId || !chatGPTConnected()) return;
    state.catalogAccount = value.accountId;
    state.models = value.models.flatMap((entry) => {
     const known = supported.find((m) => m.id === entry.id && m.api === "openai-responses");
-    return known ? [{ ...known, provider: "chatgpt", name: entry.name, headers: undefined, samplingParams: undefined, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] : [];
+    if (!known) return [];
+    const contextWindow = windows.get(entry.id) ?? known.contextWindow;
+    return [{ ...known, contextWindow, provider: "chatgpt", name: entry.name, headers: undefined, samplingParams: undefined, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }];
    });
   } catch { if (sequence === state.catalogRequest) clearCatalog(state); }
  })();
@@ -141,6 +146,22 @@ export async function refreshChatGPTModels(supported: Model<"openai-responses">[
   awaited = current.sequence;
   await current.completion;
  }
+}
+async function codexContextWindows(): Promise<Map<string, number>> {
+ const windows = new Map<string, number>();
+ try {
+  const directory = process.env.CODEX_HOME || path.join(homedir(), ".codex");
+  const catalog = JSON.parse(await readFile(path.join(directory, "models_cache.json"), "utf8"));
+  for (const model of catalog.models) {
+   const size = model?.context_window;
+   const percent = model?.effective_context_window_percent;
+   if (typeof model?.slug === "string" && Number.isSafeInteger(size) && size > 0 &&
+       Number.isInteger(percent) && percent > 0 && percent <= 100) {
+    windows.set(model.slug, Math.floor(size * percent / 100));
+   }
+  }
+ } catch { /* Codex is optional. Keep the provider's window when its catalog is unavailable. */ }
+ return windows;
 }
 export function chatGPTAbortController(background = true): { controller: AbortController; release: () => void } {
  const state = bridge(); const controller = new AbortController(); state.controllers.set(controller, background);

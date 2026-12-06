@@ -1,5 +1,8 @@
 "use client";
 
+import { AttachFilesButton } from "./attach-files-button";
+import { attachmentBoxProps, pasteAttachmentProps } from "./attachment-box";
+import { StagedImageStrip, type StagedImages } from "./staged-images";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
@@ -186,7 +189,8 @@ export interface QuestionDockProps {
 	 * has revealed (afterwards the normal collapse machine rules apply).
 	 */
 	reveal?: boolean;
-	onExpand: () => void;
+	onExpand: (focusOrigin?: Element) => void;
+	claimAnswerFocus?: (target: HTMLElement) => boolean;
 	onSubmit: (output: QuestionAnswerData) => void;
 	onPrepareSubmission?: PrepareBuiltinSubmission;
 	hasPendingInput?: (question: QuestionData) => boolean;
@@ -216,6 +220,13 @@ export interface QuestionDockProps {
 	 *  and say so in the hint row. The server registry is the real gate;
 	 *  this is the affordance. */
 	compactionRunning?: boolean;
+	/** Images staged in "Your thinking" (fork, 2026-11-25): paste, drop or the
+	 *  paperclip; they ride the answer's thinking image channel. Select
+	 *  modes only — free-text "Your answer" keeps text + file chips. */
+	thinkingImages?: StagedImages;
+	/** Images staged in the free-text "Your answer" box (fork, 2026-11-27):
+	 *  paste, drop or the paperclip; they ride the answer's own image channel. */
+	answerImages?: StagedImages;
 	/** Adaptive layout (Appearance → Adapt question layout); null/absent = off. */
 	layoutRequest?: QuestionLayoutRequest | null;
 	/** Reports the solved layout (null when off or unmounted). */
@@ -230,6 +241,7 @@ export function QuestionDock({
 	expanded,
 	reveal = false,
 	onExpand,
+	claimAnswerFocus,
 	onSubmit,
 	onPrepareSubmission,
 	hasPendingInput,
@@ -240,6 +252,8 @@ export function QuestionDock({
 	phase = "probe",
 	dictationClaim = true,
 	compactionRunning = false,
+	thinkingImages,
+	answerImages,
 	workingRef,
 	layoutRequest,
 	onLayout,
@@ -290,6 +304,7 @@ export function QuestionDock({
 					input={parsed}
 					phase={phase}
 					active={expanded}
+					claimAnswerFocus={claimAnswerFocus}
 					onSubmit={onSubmit}
 					onPrepareSubmission={onPrepareSubmission}
 					hasPendingInput={hasPendingInput}
@@ -297,6 +312,8 @@ export function QuestionDock({
 					initialDraft={initialDraft}
 					onSaveDraft={onSaveDraft}
 					onEscape={onEscape}
+					thinkingImages={thinkingImages}
+					answerImages={answerImages}
 					workingRef={workingRef}
 					dictationClaim={dictationClaim}
 					compactionRunning={compactionRunning}
@@ -322,7 +339,7 @@ export function QuestionDockBar({
 }: {
 	toolName: "quiz" | "ask_user_question" | "explain";
 	question: string;
-	onExpand: () => void;
+	onExpand: (focusOrigin?: Element) => void;
 	variant?: "collapsed" | "reveal";
 	/** The kind chip's text (owner 2026-10-03): "Prediction" when a
 	 *  predict-type quiz minimizes by scroll — predictions never use the
@@ -337,7 +354,7 @@ export function QuestionDockBar({
 			<button
 				type="button"
 				data-testid="teach-check-reveal"
-				onClick={onExpand}
+				onClick={event => onExpand(event.detail === 0 ? event.currentTarget : undefined)}
 				className="dock-variant flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/40"
 			>
 				<span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
@@ -359,7 +376,7 @@ export function QuestionDockBar({
 		<button
 			type="button"
 			data-testid="question-dock-bar"
-			onClick={onExpand}
+			onClick={event => onExpand(event.detail === 0 ? event.currentTarget : undefined)}
 			className="dock-variant flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm transition-colors hover:bg-accent/40"
 		>
 			<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -385,6 +402,7 @@ function QuestionDockForm({
 	input,
 	phase = "probe",
 	active,
+	claimAnswerFocus,
 	onSubmit,
 	onPrepareSubmission,
 	hasPendingInput,
@@ -394,6 +412,8 @@ function QuestionDockForm({
 	onEscape,
 	dictationClaim = true,
 	compactionRunning = false,
+	thinkingImages,
+	answerImages,
 	workingRef,
 	layoutRequest,
 	onLayout,
@@ -608,6 +628,11 @@ function QuestionDockForm({
 	const [kbdIdx, setKbdIdx] = useState<number | null>(null);
 	const otherInputRef = useRef<HTMLDivElement>(null);
 	const thinkingRef = useRef<HTMLDivElement>(null);
+	const answerRef = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const answer = answerRef.current;
+		if (active && answer && claimAnswerFocus?.(answer)) answer.focus({ preventScroll: true });
+	}, [active, claimAnswerFocus]);
 	// One row past the options is the trailing row: quiz → don't-know,
 	// ask → Other (a question never has both). Text mode (ask/explain)
 	// has no rows — the composer IS the answer surface.
@@ -1123,12 +1148,17 @@ function QuestionDockForm({
 				<div
 					data-testid={qd.mode === "text" ? "answer-field" : "thinking-field"}
 					className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
+					{...(qd.mode === "text" ? attachmentBoxProps(answerRef, answerImages) : attachmentBoxProps(thinkingRef, thinkingImages))}
 				>
 					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 						{qd.mode === "text" ? "Your answer" : "YOUR THINKING"}
 					</div>
+					{qd.mode === "text" && answerImages && <div className="px-1.5"><StagedImageStrip images={answerImages.images} onRemove={answerImages.remove} notice={answerImages.notice} onDismissNotice={answerImages.dismissNotice} /></div>}
+					{qd.mode !== "text" && thinkingImages && <div className="px-1.5"><StagedImageStrip images={thinkingImages.images} onRemove={thinkingImages.remove} notice={thinkingImages.notice} onDismissNotice={thinkingImages.dismissNotice} /></div>}
 					{qd.mode === "text" ? (
 						<PathInput
+							ref={answerRef}
+							{...pasteAttachmentProps(answerImages)}
 							value={text}
 							onValueChange={(value) => {
 								answerTextRef.current = value;
@@ -1159,6 +1189,7 @@ function QuestionDockForm({
 					) : (
 						<PathInput
 							ref={thinkingRef}
+							{...pasteAttachmentProps(thinkingImages)}
 							value={thinking}
 							onValueChange={(value) => {
 								thinkingTextRef.current = value;
@@ -1197,13 +1228,18 @@ function QuestionDockForm({
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
 								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 						</span>
-						<Button
-							type="submit"
-							disabled={!canSubmit || compactionRunning || preparing}
-							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
-						>
-							Submit answer
-						</Button>
+						{/* Paperclip just left of Submit in "Your thinking" (fork, 2026-11-25). */}
+						<div className="ml-auto flex items-center gap-1">
+							{/* …and in the free-text "Your answer" box (fork, 2026-11-27). */}
+							<AttachFilesButton editorRef={qd.mode === "text" ? answerRef : thinkingRef} compact />
+							<Button
+								type="submit"
+								disabled={!canSubmit || compactionRunning || preparing}
+								className="h-9 rounded-[6px] px-3.5 text-sm font-medium"
+							>
+								Submit answer
+							</Button>
+						</div>
 					</div>
 				</div>
 			</form>

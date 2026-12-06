@@ -3,11 +3,8 @@ import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-age
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import {
-	createAssistantMessageEventStream,
 	type Api,
-	type AssistantMessage,
 	type Model,
-	type StreamFunction,
 	type Usage,
 } from "@earendil-works/pi-ai";
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
@@ -35,6 +32,8 @@ import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
+import { wrapEmptyResponseGuard } from "./empty-response-guard.ts";
+import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 
 /**
  * The two teaching-side agents (docs/archive/probe-teach-split.md): the PROBER and
@@ -68,7 +67,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
+	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", "show_image", sendToUserTool.name,
 ] as const);
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
@@ -221,15 +220,6 @@ function makeQuestionStopper(kind: AgentKind) {
 	};
 }
 
-function isEmptyLengthResponse(message: AssistantMessage): boolean {
-	if (message.stopReason !== "length") return false;
-	return !message.content.some(
-		(block) =>
-			block.type === "toolCall" ||
-			(block.type === "text" && block.text.trim().length > 0),
-	);
-}
-
 function emptyLengthErrorMessage(model: Model<Api>): string {
 	// The engine's model metadata is not necessarily the limit used by the
 	// provider for this call (custom endpoint pins can change mid-run).
@@ -239,81 +229,11 @@ function emptyLengthErrorMessage(model: Model<Api>): string {
 	return `The model hit an output limit before this response produced a reply. Lower the thinking level if supported.${customGuidance} If Retry isn't available, send a new message to continue.`;
 }
 
-function normalizeEmptyLengthResponse(message: AssistantMessage, model: Model<Api>): AssistantMessage {
-	if (!isEmptyLengthResponse(message)) return message;
-	return {
-		...message,
-		stopReason: "error",
-		errorMessage: emptyLengthErrorMessage(model),
-	};
-}
-
-/**
- * Guard foreground turns against silent empty length-truncated responses
- * (issue #642): when a model spends its entire output budget on thinking
- * (or emits no visible text and no tool calls) and stops with `length`,
- * surface it as a retryable provider error instead of ending the turn
- * silently. Partial visible text and truncated tool calls pass through
- * untouched (pi-agent-core handles truncated tool calls via error results).
- */
-function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
-	return (model, context, options) => {
-		const source = streamFn(model, context, options);
-		const output = createAssistantMessageEventStream();
-		void (async () => {
-			let terminal = false;
-			try {
-				for await (const event of source) {
-					if (event.type === "done") {
-						terminal = true;
-						const normalized = normalizeEmptyLengthResponse(event.message, model);
-						output.push(
-							normalized === event.message
-								? event
-								: { type: "error", reason: "error", error: normalized },
-						);
-					} else {
-						if (event.type === "error") terminal = true;
-						output.push(event);
-					}
-				}
-				if (!terminal) {
-					const final = await source.result();
-					output.end(normalizeEmptyLengthResponse(final, model));
-					return;
-				}
-			} catch (err) {
-				if (!terminal) {
-					const reason = options?.signal?.aborted ? "aborted" : "error";
-					output.push({
-						type: "error",
-						reason,
-						error: {
-							role: "assistant",
-							api: model.api,
-							provider: model.provider,
-							model: model.id,
-							content: [],
-							usage: {
-								input: 0,
-								output: 0,
-								cacheRead: 0,
-								cacheWrite: 0,
-								totalTokens: 0,
-								cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-							},
-							stopReason: reason,
-							errorMessage: err instanceof Error ? err.message : String(err),
-							timestamp: Date.now(),
-						},
-					});
-				}
-			} finally {
-				output.end();
-			}
-		})();
-		return output;
-	};
+/** Shared by request construction and the Antigravity byte preflight. */
+export function conversationInstructions(kind: AgentKind, model: { provider: string; id: string }, switches?: Record<string, boolean>, instructions: readonly string[] = [], toolsOverridden = false): string {
+	const composed = switches ? composeInstructions(kind, switches) : composedInstructions[kind]!;
+	const builtin = narrationGuardApplies(kind, model, toolsOverridden) ? `${composed}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composed;
+	return [builtin, ...instructions].join("\n\n---\n\n");
 }
 
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
@@ -326,10 +246,6 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const stopper = makeQuestionStopper(kind);
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
-	const composedPrompt = opts.promptSwitches
-		? composeInstructions(kind, opts.promptSwitches)
-		: composedInstructions[kind]!;
-	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const builtinTools = [
@@ -348,9 +264,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const problemTools = kind === "practice" && practice && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	const systemPrompt = contributions?.instructions.length
-		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
-		: builtinPrompt;
+	const systemPrompt = conversationInstructions(kind, engine.model, opts.promptSwitches, contributions?.instructions, opts.tools !== undefined);
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).
@@ -366,7 +280,14 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: guardEmptyLengthStream(engine.streamFn),
+		streamFn: wrapEmptyResponseGuard(engine.model.provider === ANTIGRAVITY_PROVIDER
+			? (model, context, options) => engine.streamFn(model, context, {
+				...options, metadata: { ...options?.metadata, lhConversation: true },
+			})
+			: engine.streamFn, {
+			emptyLengthErrorMessage,
+			allowRetry: opts.requestCycle ? () => false : undefined,
+		}),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// Both policies share the SDK hook: preserve delivered-prose tracking
 		// and exact plugin occurrence binding rather than overwriting either.

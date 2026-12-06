@@ -10,7 +10,11 @@ import {
 	readNativePathInputChips, readPathSelection, renderPathInput, replacePathSelection, restorePathSelection,
 } from "../components/path-input-dom.ts";
 import { quoteFilePath } from "../src/core/file-paths.ts";
+import { BROWSER_NOTICE } from "../components/pasted-files.ts";
 import { serializeCitation } from "../src/core/citations.ts";
+import { SlashCommandsProvider, type SlashCommand } from "../components/slash-commands.tsx";
+import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
+import { ownPluginQuestionKeys } from "../components/plugin-question-keys.ts";
 
 function editor() {
 	const { document } = parseHTML("<html><body><div id='editor'></div></body></html>");
@@ -63,6 +67,10 @@ test("BR/block fallback never reads visual labels or normalizes ordinary spaces"
 	assert.equal(readPathInput(root), "");
 	root.innerHTML = "a<br>b";
 	assert.equal(readPathInput(root), "a\nb");
+	root.replaceChildren(root.ownerDocument.createElement("br"), root.ownerDocument.createTextNode(" "));
+	assert.equal(readPathInput(root), "\n ");
+	root.innerHTML = "<br><br>";
+	assert.equal(readPathInput(root), "\n\n");
 });
 
 test("trailing newline caret placeholder is presentation-only and logical end maps before it", () => {
@@ -151,8 +159,9 @@ afterEach(async () => { await cleanup?.(); cleanup = undefined; });
 
 /** linkedom has no Selection/default editing actions. The shim tests our offset
  * contract, NOT browser caret navigation or the native IME implementation. */
-async function fixture(initial: string, singleLine = false) {
+async function fixture(initial: string, singleLine = false, onPasteImages?: (files: File[], notice?: string) => void, onPasteNotice?: (notice: string) => void, commands?: readonly SlashCommand[]) {
 	const { window: win, document: doc } = parseHTML("<html><body><div id='root'></div><button id='elsewhere'></button></body></html>");
+	Object.assign(win, { innerWidth: 1200, innerHeight: 800 });
 	let active: Element = doc.body;
 	Object.defineProperty(doc, "activeElement", { get: () => active });
 	const selection = {
@@ -174,10 +183,18 @@ async function fixture(initial: string, singleLine = false) {
 	const reactRoot = createRoot(doc.getElementById("root")!);
 	const ref = React.createRef<HTMLDivElement>();
 	let value = initial;
+	let shownCommands = commands;
 	const writes: string[] = [];
 	let keys = 0;
+	let controller: InteractionLayersController | undefined;
+	function Capture({ children }: { children: React.ReactNode }) {
+		controller = useInteractionLayers();
+		return children;
+	}
 	function draw() {
-		reactRoot.render(<PathInput ref={ref} singleLine={singleLine} value={value} onValueChange={(next) => { writes.push(next); value = next; draw(); }} onKeyDown={() => { keys++; }} />);
+		const field = <PathInput ref={ref} singleLine={singleLine} value={value} aria-controls="caller-control"
+			onValueChange={(next) => { writes.push(next); value = next; draw(); }} onKeyDown={() => { keys++; }} onPasteImages={onPasteImages} onPasteNotice={onPasteNotice} />;
+		reactRoot.render(shownCommands ? <InteractionLayersProvider><Capture><SlashCommandsProvider commands={shownCommands}>{field}</SlashCommandsProvider></Capture></InteractionLayersProvider> : field);
 	}
 	await act(async () => { draw(); });
 	cleanup = async () => {
@@ -189,6 +206,7 @@ async function fixture(initial: string, singleLine = false) {
 	};
 	const root = ref.current!;
 	root.focus();
+	if (commands) await act(async () => { root.dispatchEvent(new win.Event("focusin", { bubbles: true })); });
 	function select(anchor: number, focus = anchor) {
 		restorePathSelection(root, { anchor, focus });
 		doc.dispatchEvent(new win.Event("selectionchange"));
@@ -196,12 +214,24 @@ async function fixture(initial: string, singleLine = false) {
 	async function event(type: string, properties: Record<string, unknown> = {}) {
 		const event = new win.Event(type, { bubbles: true, cancelable: true });
 		Object.assign(event, properties);
-		await act(async () => { root.dispatchEvent(event); });
+		await act(async () => {
+			// linkedom skips the browser's window capture phase.
+			if (controller && type === "keydown") {
+				Object.assign(event, { target: root });
+				let stopped = false;
+				const stop = event.stopPropagation.bind(event);
+				event.stopPropagation = () => { stopped = true; stop(); };
+				controller.captureKeyDown(event as KeyboardEvent);
+				if (stopped) return;
+			}
+			root.dispatchEvent(event);
+		});
 		return event;
 	}
 	return {
-		root, doc, select, event, writes, selection,
+		root, doc, select, event, writes, selection, controller,
 		get value() { return value; }, get keys() { return keys; },
+		async provideCommands(next: readonly SlashCommand[]) { await act(async () => { shownCommands = next; draw(); }); },
 		async external(next: string) { await act(async () => { value = next; draw(); }); },
 		async nativeText(next: string, inputType = "insertText") {
 			await event("beforeinput", { inputType, isComposing: false });
@@ -211,6 +241,172 @@ async function fixture(initial: string, singleLine = false) {
 		},
 	};
 }
+
+function testCommands(actions: string[]): SlashCommand[] {
+	return [
+		{ id: "compact", description: "Compact history", disabled: true, disabledReason: "Turn in progress", run: () => actions.push("compact") },
+		{ id: "hint", description: "Request a hint", run: () => actions.push("hint") },
+		{ id: "settings", description: "Open settings", run: () => actions.push("settings") },
+	];
+}
+
+test("slash listbox stays anchored to the focused editor and consumes arrows, completion and execution", async () => {
+	const actions: string[] = [];
+	const f = await fixture(" \t/ ", false, undefined, undefined, testCommands(actions));
+	const list = f.doc.getElementById(f.root.getAttribute("aria-controls")!)!;
+	assert.equal(list.getAttribute("role"), "listbox");
+	assert.equal(list.parentElement, f.doc.body, "menu escapes the editor's scrolling box");
+	assert.equal(f.root.getAttribute("role"), "combobox");
+	assert.equal(f.root.getAttribute("aria-expanded"), "true");
+	assert.match(list.querySelector('[aria-disabled="true"]')?.textContent ?? "", /Turn in progress/);
+	const activeOption = () => f.doc.getElementById(f.root.getAttribute("aria-activedescendant")!)?.textContent;
+	assert.match(activeOption() ?? "", /^\/hint/);
+	assert.equal((await f.event("keydown", { key: "ArrowDown" })).defaultPrevented, true);
+	assert.match(activeOption() ?? "", /^\/settings/);
+	assert.equal((await f.event("keydown", { key: "ArrowDown" })).defaultPrevented, true);
+	assert.match(activeOption() ?? "", /^\/hint/, "arrow wrapping skips disabled commands");
+	assert.equal((await f.event("keydown", { key: "Tab" })).defaultPrevented, true);
+	assert.equal(f.value, " \t/hint ");
+	assert.deepEqual(actions, []);
+	assert.equal((await f.event("keydown", { key: "Enter", altKey: true })).defaultPrevented, true);
+	assert.equal(f.value, " \t/hint ", "Alt+Enter cannot fall through as a literal submission");
+	assert.deepEqual(actions, []);
+	assert.equal((await f.event("keydown", { key: "Enter", ctrlKey: true })).defaultPrevented, true);
+	assert.deepEqual(actions, ["hint"]);
+	assert.equal(f.value, " \t ");
+	assert.equal(f.keys, 0, "the field's ordinary submit handler did not see any claimed key");
+	assert.equal(f.doc.activeElement, f.root);
+	assert.equal(f.root.getAttribute("aria-controls"), "caller-control");
+	assert.equal(f.root.getAttribute("role"), "textbox");
+	assert.equal(f.doc.querySelector('[role="listbox"]'), null);
+	assert.equal((await f.event("keydown", { key: "Enter", repeat: true })).defaultPrevented, true);
+	assert.equal(f.keys, 0, "holding Enter cannot submit through the newly exposed field");
+	assert.equal((await f.event("keydown", { key: "Enter" })).defaultPrevented, false);
+	assert.equal(f.keys, 1, "a separate Enter press uses the editor normally");
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, " \t/hint ", "the same editor history can restore the consumed query");
+});
+
+test("the slash list reopens after Backspace leaves a browser placeholder beside empty text", async () => {
+	const f = await fixture("", false, undefined, undefined, testCommands([]));
+	const slash = f.doc.createTextNode("/");
+	await f.event("beforeinput", { inputType: "insertText" });
+	f.root.prepend(slash);
+	f.select(1);
+	await f.event("input", { inputType: "insertText" });
+	assert.ok(f.doc.querySelector('[role="listbox"]'));
+
+	await f.event("beforeinput", { inputType: "deleteContentBackward" });
+	slash.replaceWith(f.doc.createElement("br"));
+	f.select(0);
+	await f.event("input", { inputType: "deleteContentBackward" });
+	assert.equal(f.value, "");
+	assert.equal(f.root.dataset.empty, "true");
+	assert.equal(f.doc.querySelector('[role="listbox"]'), null);
+
+	await f.nativeText("/");
+	assert.ok(f.doc.querySelector('[role="listbox"]'));
+	await f.event("keydown", { key: "Enter", shiftKey: true });
+	await f.event("beforeinput", { inputType: "insertLineBreak" });
+	assert.equal(f.value, "/\n");
+	assert.equal(f.doc.querySelector('[role="listbox"]'), null);
+});
+
+test("slash keys take precedence over capture-time plugin and panel actions only while eligible", async () => {
+	const actions: string[] = [];
+	const f = await fixture("/h", false, undefined, undefined, testCommands(actions));
+	const controller = f.controller!;
+	let cycles = 0;
+	let submits = 0;
+	let panelCloses = 0;
+	const releaseKeys = ownPluginQuestionKeys({
+		eligible: () => true, contains: () => false, key: () => "pass",
+		submit: () => { submits++; }, cycle: () => { cycles++; },
+	});
+	const panel = f.doc.createElement("aside");
+	f.doc.body.append(panel);
+	let releasePanel = () => {};
+	let releaseBlocker = () => {};
+	try {
+		await act(async () => { releasePanel = controller.register({ id: "side-panel", kind: "panel", rootRef: { current: panel }, onClose: () => { panelCloses++; return "closed"; } }); });
+		await f.event("keydown", { key: "Tab" });
+		assert.equal(f.value, "/hint");
+		assert.equal(cycles, 0);
+		await f.event("keydown", { key: "Escape" });
+		assert.equal(f.doc.querySelector('[role="listbox"]'), null);
+		assert.equal(panelCloses, 0);
+		assert.equal(f.keys, 0);
+		assert.equal(f.value, "/hint");
+		await f.nativeText("/H");
+		await f.event("keydown", { key: "Enter", metaKey: true });
+		assert.deepEqual(actions, ["hint"]);
+		assert.equal(submits, 0);
+		await f.nativeText("/set");
+		const blockedOption = f.doc.querySelector<HTMLElement>('[role="option"]')!;
+		await act(async () => { releaseBlocker = controller.register({ id: "modal", kind: "modal", rootRef: { current: panel } }); });
+		assert.equal(f.doc.querySelector('[role="listbox"]'), null);
+		await act(async () => { blockedOption.click(); });
+		await f.event("keydown", { key: "Enter" });
+		assert.deepEqual(actions, ["hint"]);
+		assert.equal(f.value, "/set");
+	} finally {
+		releaseKeys();
+		await act(async () => { releaseBlocker(); releasePanel(); });
+	}
+});
+
+test("an unknown slash token, surrounding prose and IME respect ordinary editor ownership", async () => {
+	const actions: string[] = [];
+	const f = await fixture("/unknown", false, undefined, undefined, testCommands(actions));
+	assert.equal(f.doc.querySelector('[role="listbox"]'), null);
+	assert.equal((await f.event("keydown", { key: "Enter" })).defaultPrevented, false);
+	assert.equal(f.keys, 1);
+	for (const source of ["Try /hint", "/hint please", "/a/b", "`/hint`", "//hint", "\n/hint", "/hint\n"]) {
+		await f.nativeText(source);
+		assert.equal(f.doc.querySelector('[role="listbox"]'), null, source);
+	}
+	await f.nativeText("/h");
+	assert.ok(f.doc.querySelector('[role="listbox"]'));
+	await f.event("compositionstart");
+	assert.equal(f.doc.querySelector('[role="listbox"]'), null);
+	await f.event("keydown", { key: "Enter", keyCode: 229 });
+	assert.deepEqual(actions, []);
+	await f.event("compositionend");
+	assert.ok(f.doc.querySelector('[role="listbox"]'));
+	await f.event("keydown", { key: "Enter", shiftKey: true });
+	await f.event("beforeinput", { inputType: "insertLineBreak" });
+	assert.equal(f.value, "/h\n");
+	assert.equal(f.doc.querySelector('[role="listbox"]'), null, "newline does not immediately reopen the dismissed list");
+});
+
+test("clicking an enabled command removes only its query, and disabled rows cannot execute", async () => {
+	const actions: string[] = [];
+	const f = await fixture("/co", false, undefined, undefined, testCommands(actions));
+	await act(async () => { f.doc.querySelector<HTMLElement>('[role="option"]')!.click(); });
+	assert.equal((await f.event("keydown", { key: "Enter" })).defaultPrevented, true);
+	assert.equal(f.value, "/co");
+	assert.deepEqual(actions, []);
+	await f.nativeText(" /SETTING\t");
+	await act(async () => { f.doc.querySelector<HTMLElement>('[role="option"]')!.click(); });
+	assert.equal(f.value, " \t");
+	assert.deepEqual(actions, ["settings"]);
+});
+
+test("an already focused field opens its slash list when the provider supplies commands", async () => {
+	const f = await fixture("/h", false, undefined, undefined, []);
+	assert.equal(f.doc.querySelector('[role="listbox"]'), null);
+	await f.provideCommands(testCommands([]));
+	assert.ok(f.doc.querySelector('[role="listbox"]'));
+	assert.equal(f.doc.activeElement, f.root);
+});
+
+test("single-line and unprovided PathInputs keep slash text as ordinary input", async () => {
+	const f = await fixture("/hint", true, undefined, undefined, testCommands([]));
+	assert.equal(f.doc.querySelector('[role="listbox"]'), null);
+	assert.equal((await f.event("keydown", { key: "Enter" })).defaultPrevented, false);
+	assert.equal(f.keys, 1);
+	assert.match(renderToStaticMarkup(<PathInput value="/hint" onValueChange={() => {}} />), /role="textbox"/);
+});
 
 test("plain native edits retain the text node and browser selection without a selection write", async () => {
 	const f = await fixture(" ");
@@ -530,6 +726,82 @@ test("image/file-only paste prevents native insertion without deleting selected 
 	}
 	assert.deepEqual(f.writes, []);
 	assert.equal(f.root.querySelectorAll(`[${PATH_SOURCE_ATTRIBUTE}]`).length, 1);
+});
+
+test("opted-in image paste stages image files and still inserts the plain text (owner: both)", async () => {
+	const staged: File[][] = [];
+	const f = await fixture("ab", false, (files) => staged.push(files));
+	f.select(1);
+	const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.png", { type: "image/png" });
+	const pdf = new File(["%PDF"], "notes.pdf", { type: "application/pdf" });
+	const paste = await f.event("paste", { clipboardData: { files: [image, pdf], getData: (type: string) => type === "text/plain" ? "X" : "" } });
+	assert.equal(paste.defaultPrevented, true);
+	assert.deepEqual(staged, [[image]], "only image files reach the composer");
+	assert.equal(f.value, "aXb", "the text in the same paste is inserted");
+	await f.event("paste", { clipboardData: { files: [image], getData: () => "" } });
+	assert.equal(staged.length, 2);
+	assert.equal(f.value, "aXb", "an image-only paste leaves the text alone");
+});
+
+/** The desktop bridge for one test; removed again with the fixture. */
+function desktopBridge(getPathForFile: (file: File) => string) {
+	const win = globalThis.window as unknown as { lh?: unknown };
+	win.lh = { getPathForFile };
+	const previous = cleanup;
+	cleanup = async () => { delete win.lh; await previous?.(); };
+}
+
+test("pasted documents become path chips at the caret on desktop, and text still follows (owner, 2026-11-16)", async () => {
+	const staged: [File[], string | undefined][] = [];
+	const f = await fixture("ab", false, (files, notice) => staged.push([files, notice]));
+	desktopBridge((file) => file.name === "notes.pdf" ? "/docs/notes.pdf" : "");
+	f.select(1);
+	const pdf = new File(["%PDF"], "notes.pdf", { type: "application/pdf" });
+	const paste = await f.event("paste", { clipboardData: { files: [pdf], getData: (type: string) => type === "text/plain" ? "X" : "" } });
+	assert.equal(paste.defaultPrevented, true);
+	assert.equal(f.value, "a `/docs/notes.pdf` Xb");
+	assert.equal(f.root.querySelectorAll(`[${PATH_SOURCE_ATTRIBUTE}]`).length, 1);
+	assert.deepEqual(staged, [], "no images, no image staging");
+});
+
+test("a mixed paste stages images, chips documents and reports pathless items with the images", async () => {
+	const staged: [File[], string | undefined][] = [];
+	const f = await fixture("", false, (files, notice) => staged.push([files, notice]));
+	desktopBridge((file) => file.name === "notes.pdf" ? "/docs/notes.pdf" : "");
+	const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.png", { type: "image/png" });
+	const pdf = new File(["%PDF"], "notes.pdf", { type: "application/pdf" });
+	const virtual = new File(["x"], "virtual.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+	await f.event("paste", { clipboardData: { files: [image, pdf, virtual], getData: () => "" } });
+	assert.equal(f.value, "`/docs/notes.pdf`");
+	assert.deepEqual(staged, [[[image], "Some pasted items had no available file path."]]);
+});
+
+test("in a browser a pasted document leaves the text alone and explains why", async () => {
+	const notices: string[] = [];
+	const f = await fixture("ab", false, undefined, (notice) => notices.push(notice));
+	const pdf = new File(["%PDF"], "notes.pdf", { type: "application/pdf" });
+	await f.event("paste", { clipboardData: { files: [pdf], getData: () => "" } });
+	assert.deepEqual(notices, [BROWSER_NOTICE]);
+	assert.equal(f.value, "ab");
+	assert.deepEqual(f.writes, []);
+});
+
+test("Linux file-manager copies (file:// text, no File) become chips instead of text", async () => {
+	const f = await fixture("");
+	desktopBridge(() => "");
+	const clipboardData = { files: [], getData: (type: string) => type === "text/plain" ? "x-special/nautilus-clipboard\ncopy\nfile:///home/me/my%20notes.pdf\n" : "" };
+	await f.event("paste", { clipboardData });
+	assert.equal(f.value, "`/home/me/my notes.pdf`");
+	await f.event("paste", { clipboardData: { files: [], getData: (type: string) => type === "text/plain" ? "see file:///x" : "" } });
+	assert.equal(f.value, "`/home/me/my notes.pdf`see file:///x", "ordinary text is still pasted as text");
+});
+
+test("without the opt-in, pasted images are ignored exactly as before", async () => {
+	const f = await fixture("ab");
+	const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.png", { type: "image/png" });
+	await f.event("paste", { clipboardData: { files: [image], getData: () => "" } });
+	assert.equal(f.value, "ab");
+	assert.deepEqual(f.writes, []);
 });
 
 test("empty clipboard text stays a no-op before, during and after IME with a chip selected", async () => {

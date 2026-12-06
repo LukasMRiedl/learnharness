@@ -10,7 +10,7 @@ import type { PluginQuestionVariant } from "../core/plugin-questions.ts";
 import type { NativePluginQuestionDefinition } from "../agent/plugin-question-tools.ts";
 import { preparePluginProblemType, createPluginProblemParameters, type NativePluginProblemDefinition } from "../core/plugin-problems.ts";
 import type { NativePluginProblemContribution } from "../agent/plugin-problem-tools.ts";
-import type { PluginAgentKind, PluginBackendContext, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginManifest, PluginNotification, PluginToolContext, PluginTools } from "../core/plugins.ts";
+import type { PluginAgentKind, PluginBackendContext, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginManifest, PluginNotification, PluginToolContext, PluginTools, PluginUninstallHandler } from "../core/plugins.ts";
 import type { PluginAgentService } from "../core/plugin-agents.ts";
 import type { PluginWorkerService } from "../core/plugin-workers.ts";
 import type { ServerEvent } from "../core/events.ts";
@@ -80,6 +80,7 @@ interface Activation {
 	tools: Set<Tools>;
 	questions: Map<string, QuestionDefinition>;
 	problems: Map<string, NativePluginProblemDefinition>;
+	uninstallHandlers: Set<PluginUninstallHandler>;
 	ready: boolean;
 	pending?: Promise<PluginCleanup | void>;
 	lateCleanups: Set<Promise<void>>;
@@ -194,6 +195,9 @@ const mimeTypes: Record<string, string> = {
 	".woff": "font/woff", ".woff2": "font/woff2", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8",
 };
 
+/** How long one uninstall handler may run before the uninstall continues. */
+export const UNINSTALL_HANDLER_TIMEOUT_MS = 30_000;
+
 /** Injectable, trusted-local-code host. Importing this module does no IO. */
 export function createPluginHost(deps: PluginHostDependencies) {
 	// Installed packages/state are runtime inputs, not build-time dependencies.
@@ -236,6 +240,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		activation.tools.clear();
 		activation.questions.clear();
 		activation.problems.clear();
+		activation.uninstallHandlers.clear();
 		activation.controller.abort();
 	}
 	async function runCleanups(activation: Activation): Promise<string[]> {
@@ -303,7 +308,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		}
 		const manifest = pkg.info.manifest;
 		pkg.everActivated = true;
-		const activation: Activation = { controller: new AbortController(), cleanups: [], handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), ready: false, lateCleanups: new Set() };
+		const activation: Activation = { controller: new AbortController(), cleanups: [], handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), uninstallHandlers: new Set(), ready: false, lateCleanups: new Set() };
 		pkg.activation = activation;
 		const requireLive = () => { if (!live(pkg, activation)) throw new Error("Plugin activation is no longer active"); };
 		const cleanup = (fn: PluginCleanup) => {
@@ -326,6 +331,12 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				cleanup(() => services.workers.dispose());
 				const ctx: PluginBackendContext = {
 					manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup, ...services,
+					onUninstall(handler: PluginUninstallHandler) {
+						requireLive();
+						if (typeof handler !== "function") throw new Error("Plugin uninstall handler must be a function");
+						activation.uninstallHandlers.add(handler);
+						return () => { activation.uninstallHandlers.delete(handler); };
+					},
 					createBackgroundTool(context, definition) { requireLive(); return services.createBackgroundTool(context, definition); },
 					registerInstructions(contribution: PluginInstructions) {
 						requireLive();
@@ -516,6 +527,10 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (candidate.info.enabled && !candidate.blocked && (origin === "core" || resumeCommunity)) await activate(candidate);
 		}
 		for (const [id, pkg] of packages) if (!ids.has(id)) {
+			// Uninstalled (owner, 2026-11-21): a package whose backend never loaded
+			// left nothing in this process, so it simply leaves the list. Loaded
+			// backend code stays cached until restart, so that case still says so.
+			if (!pkg.backend && !pkg.activation) { packages.delete(id); continue; }
 			pkg.restart = "Restart required: plugin package removed";
 			pkg.info.error = [pkg.restart, pkg.contributionWarning].filter(Boolean).join("; ");
 		}
@@ -749,6 +764,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		},
 		communityEnabled: () => communityEnabled,
 		communityModeError: () => communityModeError,
+		isCatalogManaged: (id: string): boolean => Object.hasOwn(readState(stateFile).catalog, id),
 		catalogAction,
 		catalogUninstallable,
 		catalogUninstallableIds(): string[] {
@@ -824,6 +840,61 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				if (options?.background) background(resume);
 				else await resume;
 			}
+		},
+		/**
+		 * The uninstall trigger (owner, 2026-11-21): run the plugin's onUninstall
+		 * handlers before anything is deleted. A switched-off plugin's backend is
+		 * activated just for this and deactivated again. A `{cancel}` answer stops
+		 * the uninstall; a throw or the time limit lets it continue (noted).
+		 */
+		prepareUninstall(id: string, timeoutMs = UNINSTALL_HANDLER_TIMEOUT_MS): Promise<{ cancelled?: string; notes: string[]; ran: number }> {
+			return enqueue(async () => {
+				assertOpen(); await initializeInternal();
+				const pkg = get(id);
+				if (pkg.info.origin !== "community") throw new PluginHostError(400, "Core plugins can't be uninstalled");
+				const state = readState(stateFile);
+				if (!communityEnabled || !state.communityEnabled) throw new PluginHostError(409, "Community plugins are off.");
+				if (state.catalog[id]) throw new PluginHostError(409, "Use Browse to uninstall this catalog build.");
+				if (pkg.retiring) throw new PluginHostError(409, "Let this plugin finish stopping before uninstalling.");
+				const notes: string[] = [];
+				if (!pkg.info.manifest?.backend || pkg.blocked || pkg.restart) return { notes, ran: 0 };
+				const temporary = !pkg.activation;
+				if (temporary) {
+					await activate(pkg);
+					if (!pkg.activation) return { notes: [`It could not start to clean up: ${pkg.info.error ?? "activation failed"}`], ran: 0 };
+				}
+				const activation = pkg.activation!;
+				const handlers = [...activation.uninstallHandlers];
+				let cancelled: string | undefined;
+				try {
+					for (const handler of handlers) {
+						if (!live(pkg, activation)) break;
+						const controller = new AbortController();
+						const signal = AbortSignal.any([controller.signal, activation.controller.signal]);
+						let timer: ReturnType<typeof setTimeout> | undefined;
+						const timeout = new Promise<"timeout">(resolve => { timer = setTimeout(() => { controller.abort(); resolve("timeout"); }, timeoutMs); });
+						try {
+							const result = await Promise.race([Promise.resolve().then(() => handler({ signal })), timeout]);
+							if (result === "timeout") { notes.push(`Its clean-up took longer than ${Math.round(timeoutMs / 1000)} s and was skipped.`); continue; }
+							if (result && typeof result === "object" && typeof (result as { cancel?: unknown }).cancel === "string" && (result as { cancel: string }).cancel.trim()) {
+								cancelled = (result as { cancel: string }).cancel.trim().slice(0, 500);
+								break;
+							}
+						} catch (e) {
+							notes.push(`Its clean-up failed: ${errorText(e)}`);
+						} finally { clearTimeout(timer); }
+					}
+				} finally {
+					if (temporary) {
+						const failures = await deactivate(pkg);
+						pkg.info.status = pkg.info.enabled ? pkg.info.status : "disabled";
+						if (failures.length) notes.push(`Cleanup: ${failures.join("; ")}`);
+					}
+					change();
+				}
+				if (!communityEnabled || !readState(stateFile).communityEnabled) throw new PluginHostError(409, "Community plugins are off.");
+				return { ...(cancelled ? { cancelled } : {}), notes, ran: handlers.length };
+			});
 		},
 		setEnabled(id: string, enabled: boolean, options?: { background: boolean }): Promise<void> {
 			// Let a cooperative in-flight activation finish so queued teardown cannot deadlock.

@@ -74,7 +74,7 @@ import Link from "next/link";
 import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
 import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
-import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
+import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphCamera, type GraphRenderSettings } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
@@ -123,9 +123,8 @@ import {
  *  the accent color, until the state model lands. */
 const NODE_COLOR_TOKEN = "--primary";
 
-/** Per-device graph camera persistence (zoom+pan view state). v1 in the
- *  key: the stored shape is the renderer's d3 transform {k, x, y}. */
-const CAMERA_STORAGE_KEY = "lh.graph.camera.v1";
+/** The v1 absolute translation had no saved viewport to recover its center. */
+const CAMERA_STORAGE_KEY = "lh.graph.camera.v2";
 
 // ---- Render settings (the settings-panel controls) ------------------------
 //
@@ -1331,11 +1330,8 @@ export function GraphView({
 		if (isEmpty) return;
 		const canvas = canvasRef.current;
 		if (!canvas) return;
-		// Persisted camera (2026-09-15): the graph reopens exactly where the
-		// user left it — zoom AND pan, in localStorage (per-device view
-		// state, deliberately NOT the server settings ledger). Absent or
-		// corrupt → undefined → the renderer fits on first open, ever.
-		let initialCamera: { k: number; x: number; y: number } | null = null;
+		// Restore user pan and zoom relative to the current content pane.
+		let initialCamera: GraphCamera | null = null;
 		try {
 			const stored = localStorage.getItem(CAMERA_STORAGE_KEY);
 			if (stored) {
@@ -1353,8 +1349,8 @@ export function GraphView({
 		// Debounced camera writes: a pan emits hundreds of transforms per
 		// second; one trailing write per quiet spell is plenty.
 		let cameraTimer: ReturnType<typeof setTimeout> | null = null;
-		let lastCamera: { k: number; x: number; y: number } | null = null;
-		const persistCamera = (t: { k: number; x: number; y: number }) => {
+		let lastCamera: GraphCamera | null = null;
+		const persistCamera = (t: GraphCamera) => {
 			lastCamera = t;
 			if (cameraTimer) clearTimeout(cameraTimer);
 			cameraTimer = setTimeout(() => {
@@ -1393,14 +1389,12 @@ export function GraphView({
 					if (!node) return;
 					setCtxNode({ id: node.id, name: node.name, x: pos.x, y: pos.y });
 				},
-				// Any camera move detaches the card from its node — close
-				// it, and (debounced) remember where the camera stands. The
-				// context menu closes with it: a menu floating over a moved
-				// graph is anchored to nothing.
-				onCameraMove: (t) => {
+				// Any camera move detaches anchored UI. Remember user moves
+				// only, so the overview stays fitted to the actual pane.
+				onCameraMove: (camera) => {
 					setSelected(null);
 					setCtxNode(null);
-					persistCamera(t);
+					if (camera) persistCamera(camera);
 				},
 				// Live physics settled: persist the new rest state. Fire-and-
 				// forget — the next snapshot fetch carries the ledger anyway.

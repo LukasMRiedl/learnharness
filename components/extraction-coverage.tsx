@@ -47,7 +47,7 @@ export interface SessionCoverage {
  *  nothing rather than a fake zero; the honest-render doctrine). */
 async function fetchCoverage(chatId: string): Promise<SessionCoverage | null> {
 	try {
-		const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}`);
+		const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}?view=coverage`);
 		if (!res.ok) return null;
 		const body = (await res.json()) as { coverage?: SessionCoverage | null };
 		return body.coverage ?? null;
@@ -333,13 +333,24 @@ export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
  * (resets as the fold drains coverage) + the settings signal (the
  * threshold/kill-switch re-read live).
  */
-export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
-	return <SessionCoverageRing key={chatId} chatId={chatId} refreshKey={refreshKey} />;
+export interface CoverageRingInitial {
+	graph: GraphRead;
+	coverage: SessionCoverage | null;
 }
 
-function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
-	const [graph, setGraph] = useState<GraphRead | null>(null);
-	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
+interface CoverageRingProps {
+	chatId: string;
+	refreshKey?: number;
+	initial?: CoverageRingInitial;
+}
+
+export function CoverageRing(props: CoverageRingProps) {
+	return <SessionCoverageRing key={props.chatId} {...props} />;
+}
+
+function SessionCoverageRing({ chatId, refreshKey = 0, initial }: CoverageRingProps) {
+	const [graph, setGraph] = useState<GraphRead | null>(initial?.graph ?? null);
+	const [coverage, setCoverage] = useState<SessionCoverage | null>(initial?.coverage ?? null);
 	const [open, setOpen] = useState(false);
 	const [nonce, setNonce] = useState(0);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -353,22 +364,27 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 		if (next !== null) setCoverage(next);
 	}, []);
 	const load = useCoverageLoader(chatId, applyCoverage);
+	const seededFeed = useRef(initial ? feed : undefined);
+	const seedGraph = initial !== undefined;
 
 	useSettingsSaved((section) => {
 		if (section === "graph") setNonce((n) => n + 1);
 	});
 
 	useEffect(() => {
+		if (seedGraph && nonce === 0) return;
 		let alive = true;
 		void fetchGraphRead().then((g) => alive && setGraph(g));
 		return () => {
 			alive = false;
 		};
-	}, [nonce]);
+	}, [nonce, seedGraph]);
 
 	useEffect(() => {
+		if (seededFeed.current === feed && refreshKey === 0 && nonce === 0 && !feed.extractions.some((run) => run.chatId === chatId)) return;
+		seededFeed.current = undefined;
 		void load();
-	}, [load, refreshKey, nonce, feed]);
+	}, [chatId, load, refreshKey, nonce, feed]);
 
 	// While a run is in flight: poll at 2s so the ring DRAINS as folds land
 	// and settles at zero when the run completes (the "resets on

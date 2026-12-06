@@ -57,12 +57,14 @@ function createPlanMessages(): LhMessage[] {
 test("clicking the Plan chip toggles the plan popup and aria-expanded state", async () => {
 	const messages = createPlanMessages();
 	const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+	const savedIntersectionObserver = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
 	Object.assign(globalThis, {
 		ResizeObserver: class {
 			observe() {}
 			unobserve() {}
 			disconnect() {}
 		},
+		IntersectionObserver: class { observe() {} disconnect() {} },
 	});
 	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
 	try {
@@ -77,8 +79,12 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 					const saved = [
 						[dom.window, "location"],
 						[dom.window, "localStorage"],
+						[dom.window, "matchMedia"],
+						[dom.document, "fullscreenElement"],
+						[dom.document, "exitFullscreen"],
 						[prototype, "getAnimations"],
 						[prototype, "offsetWidth"],
+						[prototype, "requestFullscreen"],
 					].map(([object, key]) => ({
 						object: object as object,
 						key: key as string,
@@ -96,6 +102,22 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 							setItem: (key: string, value: string) => values.set(key, value),
 							removeItem: (key: string) => values.delete(key),
 						},
+					});
+					Object.defineProperty(dom.window, "matchMedia", {
+						configurable: true,
+						value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+					});
+					let fullscreenElement: HTMLElement | null = null;
+					const changeFullscreen = (element: HTMLElement | null) => {
+						fullscreenElement = element;
+						dom.document.dispatchEvent(new dom.window.Event("fullscreenchange"));
+						return Promise.resolve();
+					};
+					Object.defineProperty(dom.document, "fullscreenElement", { configurable: true, get: () => fullscreenElement });
+					Object.defineProperty(dom.document, "exitFullscreen", { configurable: true, value: () => changeFullscreen(null) });
+					Object.defineProperty(prototype, "requestFullscreen", {
+						configurable: true,
+						value(this: HTMLElement) { return changeFullscreen(this); },
 					});
 					Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
 					Object.defineProperty(prototype, "offsetWidth", {
@@ -128,6 +150,12 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 		const popup = () => doc.querySelector<HTMLElement>('[data-testid="plan-popup"]');
 		const closeBtn = () => doc.querySelector<HTMLButtonElement>('[data-testid="plan-popup-close"]');
 		const planBlock = () => doc.querySelector<HTMLButtonElement>('[data-testid="plan-block-full"]');
+		const fullscreen = () => doc.querySelector<HTMLButtonElement>('[data-testid="plan-popup-fullscreen"]');
+		const pressEscape = () => act(async () => {
+			const event = new window.Event("keydown", { bubbles: true, cancelable: true });
+			Object.defineProperty(event, "key", { value: "Escape" });
+			doc.body.dispatchEvent(event);
+		});
 
 		// 1. Initial state: plan-chip rendered with aria-expanded="false", popup absent.
 		assert.ok(chip(), "plan-chip should render when planTree exists");
@@ -171,19 +199,22 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 		assert.equal(popup(), null, "clicking plan-popup backdrop should close it");
 		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 
-		// Escape closes popup.
+		// Escape exits fullscreen before closing the popup.
 		await fixture.click(chip()!);
 		assert.ok(popup(), "plan-chip should reopen plan-popup");
-		const escapeEvent = new window.Event("keydown", { bubbles: true, cancelable: true });
-		Object.defineProperty(escapeEvent, "key", { value: "Escape" });
-		await act(async () => {
-			doc.body.dispatchEvent(escapeEvent);
-		});
+		await fixture.click(fullscreen()!);
+		assert.equal(fullscreen()!.getAttribute("aria-label"), "Exit fullscreen");
+		await pressEscape();
+		assert.equal(fullscreen()!.getAttribute("aria-label"), "Enter fullscreen");
+		assert.equal(chip()!.getAttribute("aria-expanded"), "true");
+		await pressEscape();
 		assert.equal(popup(), null, "Escape should close plan-popup");
 		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 	} finally {
 		await fixture?.close();
 		if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver);
 		else Reflect.deleteProperty(globalThis, "ResizeObserver");
+		if (savedIntersectionObserver) Object.defineProperty(globalThis, "IntersectionObserver", savedIntersectionObserver);
+		else Reflect.deleteProperty(globalThis, "IntersectionObserver");
 	}
 });

@@ -29,6 +29,8 @@ export const PATHS = {
 	/** Chat sessions (AI SDK UIMessage transcripts, one JSON file per chat). */
 	chats: path.join(/* turbopackIgnore: true */ DATA_ROOT, "chats"),
 	graph: path.join(/* turbopackIgnore: true */ DATA_ROOT, "graph"),
+	/** Cheat sheets (owner, 2026-11-26): one markdown file per session. */
+	cheatsheets: path.join(/* turbopackIgnore: true */ DATA_ROOT, "cheatsheets"),
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl
 	 * raw provider stream recordings (src/agent/provider-events.ts). */
 	debug: path.join(/* turbopackIgnore: true */ DATA_ROOT, "debug"),
@@ -139,6 +141,25 @@ export const PROMPTS_OVERRIDE_DIR = path.join(/* turbopackIgnore: true */ DATA_R
  * active one by id (appearance.theme).
  */
 export const THEMES_DIR = path.join(/* turbopackIgnore: true */ DATA_ROOT, "themes");
+
+/**
+ * DEVICE SYNC's private state (owner, 2026-11-15): the device key, each
+ * synced file's last-synced BASE, conflicts, backups and set-aside
+ * snapshots. Deliberately OUTSIDE the data dir so sync state never syncs.
+ * Desktop: userData/sync (LH_SYNC_DIR); dev: a sibling of data/.
+ */
+/**
+ * DEVICE-ONLY state (owner, 2026-11-16): unsent drafts and the keyboard
+ * map. Browser storage cannot hold them — the desktop server's port (so the
+ * page's origin) changes every launch. Outside the data dir: never synced.
+ */
+export const DEVICE_DIR = process.env.LH_DEVICE_DIR
+	? path.resolve(/* turbopackIgnore: true */ process.env.LH_DEVICE_DIR)
+	: path.join(/* turbopackIgnore: true */ DATA_ROOT, "..", ".lh-device");
+
+export const SYNC_DIR = process.env.LH_SYNC_DIR
+	? path.resolve(/* turbopackIgnore: true */ process.env.LH_SYNC_DIR)
+	: path.join(/* turbopackIgnore: true */ DATA_ROOT, "..", ".lh-sync");
 
 /**
  * THE AUTH/KEY STORE (auth-keys wave, 2026-09-19): BYOK provider keys in a

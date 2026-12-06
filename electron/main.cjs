@@ -24,12 +24,13 @@
  *     would shadow every settings-page key change until restart.
  */
 
-const { app, BrowserWindow, Menu, ipcMain, nativeTheme, session, shell, dialog } = require("electron");
+const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, nativeTheme, session, shell, dialog } = require("electron");
 const { pickAttachmentPath } = require("./attachment-picker.cjs");
 const { createChatGPT, fileStore } = require("./chatgpt.cjs");
 const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt-ipc.cjs");
 const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cjs");
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
+const { attachSyncChild } = require("./sync-ipc.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { repointDesktopEntries } = require("./desktop-entry.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
@@ -157,6 +158,44 @@ let subscriptionChild = null;
 let desktopAPISecret = null;
 let reopenWindow = null;
 const trustedAppWindows = new Set();
+let syncChild = null;
+
+/* DEVICE SYNC HOST (owner, 2026-11-28): while "Host sync on this device" is
+ * on, closing the window keeps the app in the tray (Windows/Linux; macOS
+ * already stays in the Dock), so other devices can keep syncing. With
+ * hosting off nothing changes. */
+let hosting = false;
+let tray = null;
+function trayIcon() {
+	const file = app.isPackaged ? path.join(process.resourcesPath, "tray-icon.png") : path.join(__dirname, "..", "build", "icon.png");
+	const image = nativeImage.createFromPath(file);
+	return image.isEmpty() ? image : image.resize({ width: process.platform === "win32" ? 16 : 22, height: process.platform === "win32" ? 16 : 22 });
+}
+function showMainWindow() {
+	const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && trustedAppWindows.has(w));
+	if (!win) { reopenWindow?.(); return; }
+	if (win.isMinimized()) win.restore();
+	win.show(); win.focus();
+}
+function setHosting(on) {
+	hosting = on;
+	if (process.platform === "darwin") return;
+	if (on && !tray) {
+		try {
+			tray = new Tray(trayIcon());
+			tray.setToolTip(`${PRODUCT_NAME} — hosting Device Sync`);
+			tray.setContextMenu(Menu.buildFromTemplate([
+				{ label: `Open ${PRODUCT_NAME}`, click: showMainWindow },
+				{ type: "separator" },
+				{ label: "Quit (stops hosting)", click: () => { hosting = false; app.quit(); } },
+			]));
+			tray.on("click", showMainWindow);
+		} catch (err) { log(`tray unavailable: ${err && err.message}`); }
+	} else if (!on && tray) {
+		tray.destroy(); tray = null;
+		if (BrowserWindow.getAllWindows().length === 0) app.quit(); // the window was already closed
+	}
+}
 
 // A GUI shell must never die to a stray exception (EPIPE dialogs, a race
 // in an event handler): the window + child server are the product, and
@@ -230,6 +269,12 @@ function startServer(port) {
 					PORT: String(port),
 					HOSTNAME: "127.0.0.1", // the server defaults to 0.0.0.0 — never
 					LH_DATA_DIR: DATA_DIR(),
+					// Device Sync's private state (key, bases, backups): beside the
+					// data dir, never inside it — sync state must not sync itself.
+					LH_SYNC_DIR: path.join(app.getPath("userData"), "sync"),
+					// Device-only drafts + keyboard map (the page origin changes per
+					// launch, so browser storage cannot keep them).
+					LH_DEVICE_DIR: path.join(app.getPath("userData"), "device"),
 					// The auth/keys store — the child reads AND writes this file itself
 					// (no env injection anymore: a spawn-time copy would shadow every
 					// settings-page key change until restart; env wins over file).
@@ -243,6 +288,7 @@ function startServer(port) {
 		serverProcess = child;
 		chatgptChild = attachChatGPTChild(child, chatgpt);
 		subscriptionChild = attachSubscriptionChild(child, subscriptions);
+		syncChild = attachSyncChild(child, { onHosting: setHosting });
 		const fwd = (buf) => buf.toString().trimEnd().split("\n").forEach((l) => l && log(`server: ${l}`));
 		child.stdout.on("data", fwd);
 		child.stderr.on("data", fwd);
@@ -253,6 +299,9 @@ function startServer(port) {
 			chatgptChild = null;
 			subscriptionChild?.dispose();
 			subscriptionChild = null;
+			syncChild?.dispose();
+			syncChild = null;
+			setHosting(false);
 			chatgpt?.close();
 			subscriptions?.close();
 		});
@@ -374,7 +423,7 @@ function createWindow(url, beforeLoad) {
 	trustedAppWindows.add(win);
 	win.once("closed", () => trustedAppWindows.delete(win));
 	const allowedOrigin = () => new URL(url).origin;
-	// Deny-by-default; the ONLY grants are media (mic/STT groundwork) and
+	// Deny-by-default; grants include media (mic/STT groundwork) and
 	// clipboard-sanitized-write — the copy affordances in the transcript
 	// (md-blocks copy corners) call navigator.clipboard.writeText(), which
 	// Chromium only honors with that permission (chrome-melt tweaks wave,
@@ -382,15 +431,17 @@ function createWindow(url, beforeLoad) {
 	// loopback-origin only — Electron's default is auto-approve-everything,
 	// and we do not ship that.
 	// "local-fonts": the appearance section's reading-font picker (2026-09-26).
+	// The plan can request fullscreen from the app's top-level document.
 	const allowedPermissions = new Set(["media", "clipboard-sanitized-write", "local-fonts"]);
-	const fromOwnOrigin = (origin, permission) =>
-		origin === allowedOrigin() && allowedPermissions.has(permission);
-	session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+	const fromOwnOrigin = (origin, permission, contents, isMainFrame) =>
+		origin === allowedOrigin() && (allowedPermissions.has(permission) ||
+			(permission === "fullscreen" && isMainFrame && contents === win.webContents));
+	session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
 		const requestOrigin = details.requestingUrl ? new URL(details.requestingUrl).origin : null;
-		callback(fromOwnOrigin(requestOrigin, permission));
+		callback(fromOwnOrigin(requestOrigin, permission, contents, details.isMainFrame));
 	});
-	session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => {
-		return fromOwnOrigin(origin, permission);
+	session.defaultSession.setPermissionCheckHandler((contents, permission, origin, details) => {
+		return fromOwnOrigin(origin, permission, contents, details.isMainFrame);
 	});
 
 	win.webContents.on("will-navigate", (event, target) => {
@@ -686,7 +737,8 @@ async function main() {
 		chatgpt?.pause();
 		subscriptions?.pause();
 		// macOS convention: the app stays resident, reactivated from the Dock.
-		if (process.platform !== "darwin") app.quit();
+		// Hosting Device Sync keeps it resident in the tray elsewhere too.
+		if (process.platform !== "darwin" && !(hosting && tray)) app.quit();
 	});
 
 	// The child must not outlive us — cover every quit path.
@@ -740,6 +792,11 @@ async function main() {
 		await startServer(new URL(url).port);
 		await waitUntilUp(url);
 		log(`server up: ${url}`);
+		// Launch warm-up (owner, 2026-11-17): the first session opened after
+		// launch paid ~1.3 s loading the session page's server code. One
+		// hidden request for a session that cannot exist loads that code now
+		// (a plain 404: no record is read or written). Fire-and-forget.
+		fetch(`${url}/chat/lh-warmup`, { headers: { RSC: "1" } }).then((res) => res.arrayBuffer()).catch(() => undefined);
 	} else {
 		log(`dev mode: ${devUrl} — waiting for server`);
 		const { waitForDevServer } = require("./dev-server-readiness.cjs");
@@ -785,6 +842,28 @@ async function main() {
 		await openWebSubscriptionBrowser(action, new URL(url).origin, { openExternal: (target) => shell.openExternal(target) });
 	});
 
+	// Cheat sheet → PDF (owner, 2026-11-26): the server's light print page is
+	// printed in a hidden, sandboxed, script-free window; the learner picks
+	// where to save it.
+	ipcMain.handle("lh:cheatsheet:pdf", async (event, html, fileName) => {
+		const win = BrowserWindow.fromWebContents(event.sender);
+		if (!trustedAppWindows.has(win) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
+		if (typeof html !== "string" || html.length > 8 * 1024 * 1024) throw new Error("Invalid cheat sheet");
+		const name = (typeof fileName === "string" ? fileName : "cheat sheet.pdf").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").slice(0, 120);
+		const printer = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false } });
+		try {
+			printer.webContents.on("will-navigate", (e) => e.preventDefault());
+			await printer.loadURL(`data:text/html;charset=utf-8;base64,${Buffer.from(html, "utf8").toString("base64")}`);
+			const pdf = await printer.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true });
+			const { canceled, filePath } = await dialog.showSaveDialog(win, {
+				defaultPath: path.join(app.getPath("downloads"), name.endsWith(".pdf") ? name : `${name}.pdf`),
+				filters: [{ name: "PDF", extensions: ["pdf"] }],
+			});
+			if (canceled || !filePath) return { saved: false };
+			await fs.promises.writeFile(filePath, pdf);
+			return { saved: true, path: filePath };
+		} finally { printer.destroy(); }
+	});
 	ipcMain.handle("lh:attachment:pick", (event, mode) => pickAttachmentPath(event, mode, {
 		BrowserWindow, dialog, trustedAppWindows, origin: new URL(url).origin,
 	}));

@@ -58,11 +58,28 @@ export { refreshModelCatalog } from "./remote-model-catalog.ts";
 export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web-subscription-http.ts";
 export { sessionCost } from "./pricing.ts";
 export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport, communityPluginCatalog } from "./plugins.ts";
+export { isPluginHostError, PluginHostError } from "./plugin-host.ts";
 export { createPluginDocumentRoute } from "./plugin-transport.ts";
 export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
 export { claudeCodeInstallationResponse } from "./claude-code.ts";
+export {
+	antigravityStatusResponse,
+	antigravityInstallResponse,
+	antigravityAuthResponse,
+	antigravityModelsResponse,
+	shutdownAntigravityProcesses,
+} from "./antigravity.ts";
 // The custom endpoint module (registers into piModels() + probes for models).
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
+
+// Device Sync (owner, 2026-11-15).
+export { deviceSync } from "./device-sync.ts";
+
+// Device-only documents: drafts + keyboard map (owner, 2026-11-16).
+export { readDeviceDocument, writeDeviceDocument, deleteDeviceDocument, deviceDocumentPath, MAX_DEVICE_DOCUMENT_BYTES } from "./device-local.ts";
+export { assertNotInstalled, installedFolderInfo, uninstallPluginFolder, checkPluginUpdates, downloadPluginUpdate, inspectPluginZip, installPluginPackage, MAX_PLUGIN_ZIP_BYTES, PluginInstallError, replacePluginPackage, summarize as summarizePluginPackage } from "./plugin-install.ts";
+export type { InstalledFolderInfo, PluginPackageSummary, PluginUpdateInfo } from "./plugin-install.ts";
+export { appendCheatSheet, cheatSheetDocx, cheatSheetHtml, CheatSheetError, deleteCheatSheet, readCheatSheet, writeCheatSheet } from "./cheatsheets.ts";

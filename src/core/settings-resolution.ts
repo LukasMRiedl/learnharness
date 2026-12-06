@@ -1,14 +1,15 @@
 /**
  * THE SETTINGS RESOLUTION LAYER (settings-storage wave, 2026-09-19): pure
  * projection of the delta record (core/settings.ts UserSettings) into
- * EffectiveSettings — every field CONCRETE, ready for consumers with no
- * delta-walking of their own.
+ * EffectiveSettings, ready for consumers with no delta-walking of their own.
  *
  * Resolution rule (owner decision): explicit value in the record wins;
  * absent key resolves to the compiled factory default — EXCEPT MODELS
  * (BYOK all the way down, owner 2026-09-22): no factory pins exist, so a
  * model chain that ends empty resolves to null/undefined and whatever
- * needs it refuses honestly (503 models_not_configured). This module
+ * needs it refuses honestly (503 models_not_configured). An absent compaction
+ * threshold uses Auto, which the server resolves against the active model.
+ * This module
  * stays browser-safe/pure, so it imports config TYPES only, never the
  * runtime module (config.ts pulls node:path).
  *
@@ -104,9 +105,8 @@ export interface EffectiveSettings {
 	models: Record<ModelSlotName, EffectiveSlot | null>;
 	appearance: EffectiveAppearance;
 	graph: Required<GraphSettings>;
-	/** Compaction (owner round 14): resolved concrete — absent record
-	 *  section resolves to the factory 150k. */
-	compaction: Required<CompactionSettings>;
+	/** An absent threshold selects Auto for the current conversation model. */
+	compaction: CompactionSettings & { includeReasoning: boolean };
 	/** Custom endpoint, resolved concrete: baseUrl defaults "", models and
 	 *  user pins default to empty. */
 	customProvider: { baseUrl: string; models: CustomModel[]; overrides: Record<string, CustomModelOverride>; manualModels: string[] };
@@ -205,6 +205,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 	return {
 		general: {
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
+			confirmPauseQuestion: record?.general?.confirmPauseQuestion ?? FACTORY_SETTINGS.general.confirmPauseQuestion,
 		},
 		dictation: {
 			language: record?.dictation?.language ?? FACTORY_SETTINGS.dictation.language,
@@ -254,7 +255,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			extractionChunkTokens: graph.extractionChunkTokens ?? FACTORY_SETTINGS.graph.extractionChunkTokens,
 		},
 		compaction: {
-			thresholdTokens: record?.compaction?.thresholdTokens ?? FACTORY_SETTINGS.compaction.thresholdTokens,
+			thresholdTokens: record?.compaction?.thresholdTokens,
 			includeReasoning: record?.compaction?.includeReasoning ?? FACTORY_SETTINGS.compaction.includeReasoning,
 		},
 		customProvider: {

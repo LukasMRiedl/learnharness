@@ -1,9 +1,3 @@
-/** Anchored, dragged, and resized floating companion geometry. Only the
- * macOS native-controls corner is excluded; ordinary browser placement
- * and the rest of the desktop's top edge remain available. */
-import { computeMenuPlacement } from "./menu-shell";
-
-type Rect = { left: number; right: number; top: number; bottom: number };
 export type SideThreadViewport = {
 	width: number; height: number;
 	/** CSS-coordinate dimensions, already divided by Electron's zoom. */
@@ -13,12 +7,39 @@ export type SideThreadViewport = {
 /** 26rem, the popover's width beside a passage. */
 export const SIDE_THREAD_WIDTH = 416;
 const EDGE = 8;
-const GAP = 8;
 const CAP_VH = 0.6;
 
 export interface SideThreadPlacement {
-	style: { left: number; width: number; top?: number; bottom?: number };
+	style: { left: number; width: number; top: number };
 	maxHeight: number;
+}
+
+export function sideThreadViewport(): SideThreadViewport {
+	const viewport: SideThreadViewport = { width: window.innerWidth, height: window.innerHeight };
+	const root = document.documentElement;
+	if (root.classList.contains("lh-electron") && root.dataset.lhPlatform === "darwin") {
+		const css = getComputedStyle(root);
+		const zoom = Number.parseFloat(css.getPropertyValue("--lh-zoom")) || 1;
+		const width = Number.parseFloat(css.getPropertyValue("--lh-traffic-lights-width")) / zoom;
+		const height = Number.parseFloat(css.getPropertyValue("--lh-traffic-lights-height")) / zoom;
+		if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) viewport.trafficLights = { width, height };
+	}
+	return viewport;
+}
+
+/** Reposition floating panels when the viewport or the session controls change size. */
+export function observeSideThreadPlacement(element: HTMLElement | null, onPlace: (viewport: SideThreadViewport, headerBottom: number) => void): () => void {
+	const header = element?.closest("[data-session-surface]")?.querySelector(".lh-session-header");
+	const controls = header?.lastElementChild;
+	const place = () => onPlace(sideThreadViewport(), controls?.getBoundingClientRect().bottom ?? 0);
+	place();
+	const observer = new ResizeObserver(place);
+	if (header) observer.observe(header);
+	if (controls) observer.observe(controls);
+	const chromeObserver = new MutationObserver(place);
+	chromeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-lh-platform"] });
+	window.addEventListener("resize", place);
+	return () => { observer.disconnect(); chromeObserver.disconnect(); window.removeEventListener("resize", place); };
 }
 
 /** A full-width panel cannot sit beside the native controls, so leave
@@ -50,41 +71,16 @@ export function fitSideThreadFrame(frame: { x: number; y: number; height: number
 	return { ...clampDragged(frame, { width, height }, viewport), height };
 }
 
-function clearTrafficLights(placement: SideThreadPlacement, contentHeight: number, viewport: SideThreadViewport): SideThreadPlacement {
-	if (!viewport.trafficLights) return placement;
-	const { style } = placement;
-	const maxHeight = fitHeight(placement.maxHeight, style.width, viewport);
-	const height = Math.min(Math.max(0, contentHeight), maxHeight);
-	const top = style.top ?? viewport.height - (style.bottom ?? 0) - height;
-	const at = clampDragged({ x: style.left, y: top }, { width: style.width, height }, viewport);
-	if (at.x === style.left && at.y === top) return { style, maxHeight };
-	return { style: { left: at.x, top: at.y, width: style.width }, maxHeight: Math.min(maxHeight, viewport.height - at.y - EDGE) };
-}
-
-export function placeSideThread({ kind, rect, viewport, contentHeight }: {
-	kind: "composer" | "rect";
-	rect: Rect;
-	viewport: SideThreadViewport;
-	contentHeight: number;
-}): SideThreadPlacement {
-	if (kind === "composer") {
-		return clearTrafficLights({
-			style: { left: rect.left, width: rect.right - rect.left, bottom: viewport.height - rect.top + GAP },
-			maxHeight: Math.min(CAP_VH * viewport.height, rect.top - GAP - EDGE),
-		}, contentHeight, viewport);
-	}
-	const width = Math.min(SIDE_THREAD_WIDTH, viewport.width - 2 * EDGE);
-	const placed = computeMenuPlacement(rect, viewport, contentHeight, "down", "right");
-	const right = (placed.style.right as number | undefined) ?? 0;
-	const left = Math.max(EDGE, Math.min(viewport.width - right - width, viewport.width - width - EDGE));
-	return clearTrafficLights({
-		style: {
-			left,
-			width,
-			...(placed.side === "down" ? { top: placed.style.top as number } : { bottom: placed.style.bottom as number }),
-		},
-		maxHeight: placed.maxHeight,
-	}, contentHeight, viewport);
+/** Keep the floating conversation just below the right-hand session controls. */
+export function placeSideThread(viewport: SideThreadViewport, headerBottom: number): SideThreadPlacement {
+	const width = Math.max(0, Math.min(SIDE_THREAD_WIDTH, viewport.width - 2 * EDGE));
+	const left = Math.max(EDGE, viewport.width - width - EDGE);
+	const nativeBottom = viewport.trafficLights && left < viewport.trafficLights.width ? viewport.trafficLights.height : 0;
+	const top = Math.max(EDGE, nativeBottom, headerBottom + EDGE);
+	return {
+		style: { left, top, width },
+		maxHeight: Math.max(0, Math.min(CAP_VH * viewport.height, viewport.height - top - EDGE)),
+	};
 }
 
 /** The smallest height vertical resizing allows when it fits. */

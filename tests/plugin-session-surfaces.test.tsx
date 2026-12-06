@@ -72,7 +72,7 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>, onMount?: (
 				<div data-native-body=""><h2 tabIndex={-1}>Session</h2><input data-native-input="" /><button>Native Submit</button></div>
 				{onMount && <DirectViewMount ui={ui} mount={onMount} />}
 				{state.helper && <SideThreadPopover state={{ threadId: "helper", segmentId: "segment", messages: [], answering: false, streamText: "", mode: "popover", anchor: { kind: "element", element: document.body } }} chatId="fixture"
-					composer={() => document.querySelector("[data-native-input]")} draft="Retained helper draft"
+					draft="Retained helper draft"
 					onAsk={async () => true} onStop={() => {}} onExpand={() => {}} onFloat={() => {}} onClose={() => { helperCloses++; }} />}
 				<SurfaceRegion target={token}>{state.nativeView && <NativeFocus />}</SurfaceRegion>
 			</div><div data-floating-chrome="" style={chromeStyle}>Floating page chrome</div></main>

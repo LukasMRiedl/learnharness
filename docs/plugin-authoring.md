@@ -162,6 +162,52 @@ catalog in `core-plugins.json` and stages generated packages. UI Showcase remain
 source/developer example, not a shipped core package. This build command never installs
 or enables a package in a learning-data directory.
 
+### Install from a zip, and updates from GitHub releases
+
+In apps that have it, **Settings → Community plugins → Install plugin from file…**
+(or dropping a `.zip` on that page) installs a **built** package. The zip holds the
+`dist/` contents with `manifest.json` at its top level, in a `dist/` folder, or inside
+one wrapping folder. Nothing is built or run while installing; source-only zips are
+refused, an already-installed ID is refused (never overwritten), and the learner
+chooses whether to enable it.
+
+To let the app offer updates, add an optional `repository` field to the manifest:
+
+```json
+{ "repository": "owner/repo" }
+```
+
+`https://github.com/owner/repo` also works. Older apps ignore the field, so it is safe
+for any `minAppVersion`. The app compares the repository's **latest published release**
+(its tag, `v1.2.3` or `1.2.3`) with the installed `version`. Attach the built zip to
+that release, named after the plugin ID (e.g. `my-plugin-1.2.3.zip`); a release with a
+single `.zip` asset also works. Updating replaces `dist/` and keeps `data/`; the manifest
+`id` must match and its `version` must be higher. Already-loaded code still needs a restart.
+
+### Uninstalling, and the uninstall trigger
+
+In apps that have it, each Community plugin has an **Uninstall** button. It deletes the
+plugin's whole folder, code **and** `data/` (a development folder's git history too).
+Just before that, the app sends the plugin an **uninstall trigger**:
+
+```js
+exports.activate = (ctx) => {
+  ctx.onUninstall?.(async ({ signal }) => {
+    await exportOrRevokeSomething(ctx.dataDirectory, signal); // data/ still exists here
+    // return { cancel: "Export your decks first." }; // to stop the uninstall
+  });
+};
+```
+
+- It runs **only** for an uninstall: never on disable, restart or update.
+- A switched-off plugin's backend is activated briefly just for it, then deactivated.
+- Returning `{ cancel: "reason" }` stops the uninstall; nothing is deleted and the reason
+  is shown to the learner. Returning nothing lets it continue.
+- A handler that throws or runs past **30 s** (its `signal` aborts) does not block the
+  uninstall, which continues and notes it. Keep the handler short and idempotent.
+- Older apps have no `onUninstall`: always call it as `ctx.onUninstall?.(…)`.
+  Frontend-only plugins receive no trigger.
+
 ### Install a prebuilt package
 
 For catalog distribution, upload a built ZIP asset to a stable public GitHub Release.

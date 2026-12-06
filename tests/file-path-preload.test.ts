@@ -7,6 +7,8 @@ interface PathBridge {
 	platform: string;
 	getPathForFile(file: unknown): string;
 	chooseAttachmentFolder(...args: unknown[]): Promise<string | null>;
+	openPluginsFolder(): Promise<void>;
+	saveCheatSheetPdf(html: string, fileName: string): Promise<{ saved: boolean; path?: string }>;
 	[key: string]: unknown;
 }
 
@@ -77,7 +79,7 @@ describe("path-only preload bridge", () => {
 		const f = fixture(() => "");
 		assert.deepEqual(Object.keys(f.bridge).sort(), [
 			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom",
-			"installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "setAppearance", "subscriptions", "takeStartupMessage",
+			"installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "saveCheatSheetPdf", "setAppearance", "subscriptions", "takeStartupMessage",
 		]);
 		assert.equal(f.bridge.platform, "darwin");
 		for (const name of ["webUtils", "ipcRenderer", "electron", "fs", "require", "readFile", "writeFile", "uploadFile", "openPath"]) {
@@ -91,6 +93,14 @@ describe("path-only preload bridge", () => {
 		await f.bridge.chooseAttachmentFolder({ properties: ["openFile", "multiSelections"], defaultPath: "/private" });
 		assert.deepEqual(f.invoked, [["lh:attachment:pick", "folder"]]);
 		assert.deepEqual(f.supplied, []);
+	});
+
+	it("opens the plugin folder and prints the cheat sheet through their dedicated channels", async () => {
+		const f = fixture(() => "");
+		await f.bridge.openPluginsFolder();
+		await f.bridge.saveCheatSheetPdf("<p>fixture</p>", "sheet.pdf");
+		assert.deepEqual(f.invoked, [["lh:plugins:open-folder"], ["lh:cheatsheet:pdf", "<p>fixture</p>", "sheet.pdf"]]);
+		assert.deepEqual(f.sent, []);
 	});
 
 	it("retains context isolation, sandbox and disabled Node integration in the production window", () => {

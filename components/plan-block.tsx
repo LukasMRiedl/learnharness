@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { flushSync } from "react-dom";
-import { MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import { FocusIcon, MaximizeIcon, MinimizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fitGraphView, fitZoomFor, zoomedGraphView, type Viewport } from "@/components/pan-zoom";
 import {
@@ -11,6 +10,7 @@ import {
 	edgePathD,
 	HEAD_H,
 	HEAD_W,
+	MAX_LINE_EM,
 	NODE_W_MIN,
 	STROKE_W,
 	type LabelMeasure,
@@ -21,7 +21,9 @@ import type { PlanBlockData, PlanNodeStatus, PlanTree } from "@/src/core";
 import { derivedNodeStatus, derivePlanStatuses } from "@/src/core";
 import { Hint } from "@/components/ui/hint";
 import { useAppearance } from "@/components/settings/appearance";
-import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
+import { onFontsLoaded } from "@/components/question-layout";
+import { SessionViewOverlay } from "@/components/session-view-overlay";
+import type { CloseOutcome, CloseReason } from "@/components/interaction-layers";
 
 /**
  * PLAN BLOCKS — the plan lives in the chat (wave 4): persisted
@@ -104,17 +106,10 @@ const HANGUL = /\p{Script=Hangul}/u;
  *  breaker never splits words or hyphenates (CSS on the element), so this
  *  is the browser's word-level line breaking, every script's rules
  *  included. */
-function browserLines(box: HTMLDivElement, title: string, maxWidth: number): string[] {
-	box.style.maxWidth = `${maxWidth}px`;
-	// Korean separates words with spaces, but browsers break Hangul between
-	// any two syllables by default; keep-all keeps its words whole. Chinese
-	// and Japanese have no spaces and break between characters by their own
-	// rules, so they keep the default.
-	box.style.wordBreak = HANGUL.test(title) ? "keep-all" : "normal";
-	box.textContent = title;
+function browserLines(box: HTMLDivElement, title: string): string[] {
 	const text = box.firstChild;
 	if (!text) return [""];
-	const range = document.createRange();
+	const range = box.ownerDocument.createRange();
 	const lines: string[] = [];
 	let line = "";
 	let top: number | null = null;
@@ -134,33 +129,63 @@ function browserLines(box: HTMLDivElement, title: string, maxWidth: number): str
 	return kept.length > 0 ? kept : [""];
 }
 
-/** The real-font measure: the breaker answers line breaks, the SVG
- *  measurer answers widths (PROBE_TYPE on both). Answers are cached per
- *  measure — a new measure is made whenever the font may have changed. */
-function probeMeasure(el: SVGTextElement, box: HTMLDivElement): LabelMeasure {
-	const widths = new Map<string, number>();
+/** Write all line breakers before reading any ranges, then do the same
+ *  for the SVG text widths. Both batches inherit the diagram's own font. */
+function probeMeasure(nodes: readonly LayoutNode[], el: SVGTextElement, box: HTMLDivElement, fontSize: number): LabelMeasure {
+	const titles = new Set(nodes.map(({ title }) => title));
+	const breakers = new Map<string, HTMLDivElement>();
+	for (const title of titles) {
+		const breaker = box.cloneNode(false) as HTMLDivElement;
+		breaker.style.maxWidth = `${MAX_LINE_EM * fontSize}px`;
+		// Preserve Korean word breaks and the browser's default CJK breaks.
+		breaker.style.wordBreak = HANGUL.test(title) ? "keep-all" : "normal";
+		breaker.textContent = title;
+		breakers.set(title, breaker);
+	}
 	const breaks = new Map<string, string[]>();
-	return {
-		fontSize: parseFloat(getComputedStyle(el).fontSize),
-		width(text) {
-			let w = widths.get(text);
-			if (w === undefined) {
-				el.textContent = text;
-				w = el.getComputedTextLength();
-				widths.set(text, w);
-			}
-			return w;
-		},
-		lines(title, maxWidth) {
-			const key = `${maxWidth}\n${title}`;
-			let lines = breaks.get(key);
-			if (lines === undefined) {
-				lines = browserLines(box, title, maxWidth);
-				breaks.set(key, lines);
-			}
-			return lines;
-		},
-	};
+	const textNodes = new Map<string, SVGTextElement>();
+	try {
+		box.after(...breakers.values());
+		for (const [title, breaker] of breakers) breaks.set(title, browserLines(breaker, title));
+
+		for (const line of new Set([...breaks.values()].flat())) {
+			const text = el.cloneNode(false) as SVGTextElement;
+			text.textContent = line;
+			textNodes.set(line, text);
+		}
+		el.after(...textNodes.values());
+		const widths = new Map<string, number>();
+		for (const [line, text] of textNodes) widths.set(line, text.getComputedTextLength());
+		return { fontSize, width: (line) => widths.get(line)!, lines: (title) => breaks.get(title)! };
+	} finally {
+		for (const breaker of breakers.values()) breaker.remove();
+		for (const text of textNodes.values()) text.remove();
+	}
+}
+
+const MEASURED_PLAN_LIMIT = 64;
+const measuredPlans = new WeakMap<Document, Map<string, PlanLayout>>();
+
+function measuredPlansFor(doc: Document): Map<string, PlanLayout> {
+	let cache = measuredPlans.get(doc);
+	if (!cache) {
+		const plans = new Map<string, PlanLayout>();
+		measuredPlans.set(doc, plans);
+		onFontsLoaded(doc.fonts, () => plans.clear());
+		cache = plans;
+	}
+	return cache;
+}
+
+const labelStyleProperties = [
+	"font-family", "font-size", "font-weight", "font-style", "font-stretch",
+	"font-kerning", "font-optical-sizing", "font-feature-settings", "font-variation-settings",
+	"font-variant", "letter-spacing", "word-spacing", "line-height", "text-rendering",
+	"text-transform", "direction", "writing-mode", "line-break", "tab-size",
+];
+
+function labelStyleKey(el: Element, style: CSSStyleDeclaration) {
+	return [el.closest("[lang]")?.getAttribute("lang"), ...labelStyleProperties.map((property) => style.getPropertyValue(property))];
 }
 
 /** Stable empties for "no plan yet" (the layout keys on identity). */
@@ -177,8 +202,8 @@ const NO_EDGES: ReadonlyArray<{ from: string; to: string }> = [];
  *   measured and the layout is replaced.
  * - Reading-font changes and completed font loads invalidate measurement
  *   directly: a font can change a title without changing the sentinel.
- *   The scheduled frame reads AFTER the Appearance provider's layout
- *   effect applies the font variables (its effect runs after ours).
+ * - The measured layout is reused when another plan view mounts with
+ *   matching text, edges and computed typography.
  * - A ResizeObserver covers changes to the sentinel's actual font metrics
  *   and hidden-to-visible transitions. The sentinel is never rewritten and
  *   its SVG is not scaled by the diagram's viewBox, so measuring and width
@@ -209,19 +234,31 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 		const el = measurer.current;
 		const box = breaker.current;
 		if (nodes.length === 0 || !watch || !el || !box || typeof el.getComputedTextLength !== "function") return;
+		const doc = watch.ownerDocument;
+		const cache = measuredPlansFor(doc);
 		const measure = () => {
-			if (watch.getComputedTextLength() === 0) return; // not rendered yet
-			setMeasured({ nodes, edges, layout: blockLayout(nodes, edges, probeMeasure(el, box)) });
+			const textStyle = getComputedStyle(el);
+			const fontSize = parseFloat(textStyle.fontSize);
+			if (!Number.isFinite(fontSize) || fontSize <= 0) return;
+			const key = JSON.stringify([geometryKey, labelStyleKey(el, textStyle), labelStyleKey(box, getComputedStyle(box))]);
+			const known = cache.get(key);
+			if (!known && watch.getComputedTextLength() === 0) return; // not rendered yet
+			const layout = known ?? blockLayout(nodes, edges, probeMeasure(nodes, el, box, fontSize));
+			cache.delete(key);
+			cache.set(key, layout);
+			if (cache.size > MEASURED_PLAN_LIMIT) cache.delete(cache.keys().next().value!);
+			setMeasured((previous) => previous?.nodes === nodes && previous.edges === edges && previous.layout === layout
+				? previous : { nodes, edges, layout });
 		};
 		measure();
-		const remeasure = () => flushSync(measure);
-		const frame = requestAnimationFrame(remeasure);
 		// A loaded subset may affect only glyphs absent from SENTINEL_TEXT.
 		// Do not gate these notifications on the sentinel's dimensions.
-		const fonts = document.fonts;
-		fonts?.addEventListener("loadingdone", remeasure);
-		let active = true;
-		void fonts?.ready.then(() => { if (active) remeasure(); });
+		let frame: number | null = null;
+		const schedule = () => {
+			if (frame !== null) return;
+			frame = requestAnimationFrame(() => { frame = null; measure(); });
+		};
+		const offFonts = onFontsLoaded(doc.fonts, schedule);
 		let observer: ResizeObserver | undefined;
 		if (typeof ResizeObserver !== "undefined") {
 			let seen = watch.getBBox();
@@ -229,17 +266,16 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 				const now = watch.getBBox();
 				if (now.width === seen.width && now.height === seen.height) return;
 				seen = now;
-				remeasure();
+				schedule();
 			});
 			observer.observe(watch);
 		}
 		return () => {
-			active = false;
-			cancelAnimationFrame(frame);
-			fonts?.removeEventListener("loadingdone", remeasure);
+			if (frame !== null) cancelAnimationFrame(frame);
+			offFonts();
 			observer?.disconnect();
 		};
-	}, [nodes, edges, fontFamily]);
+	}, [nodes, edges, geometryKey, fontFamily]);
 	const layout = measured && measured.nodes === nodes && measured.edges === edges ? measured.layout : chart;
 	const probe: PlanProbe = { sentinel, measurer, breaker };
 	return { layout, probe };
@@ -578,8 +614,8 @@ const POPUP_PAD = GLOW_REACH;
 // floor, zoom ceiling 4× for reading node titles closely.
 
 /**
- * The full plan, live: latest tree + statuses derived at click time. Esc,
- * backdrop click, or the X close it; drag pans, wheel zooms to the cursor,
+ * The full plan, live: latest tree + statuses derived at click time. Esc
+ * exits fullscreen first, then closes the plan. Drag pans, wheel zooms to the cursor,
  * the zoom floor is the fit (panning locks at it — nothing to move).
  *
  * SESSION-SCOPED since the chrome-melt wave (2026-09-19): it mounts
@@ -597,11 +633,38 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	);
 	const statusOf = (id: string): PlanNodeStatus => (statuses ? derivedNodeStatus(statuses, id) : "upcoming");
 
-	const rootRef = useRef<HTMLDivElement>(null);
-	const layer = useInteractionLayer({
-		kind: "view", enabled: true, rootRef,
-		onClose: () => { onClose(); return "closed"; },
-	});
+	const surfaceRef = useRef<HTMLDivElement>(null);
+	const [fullscreen, setFullscreen] = useState(false);
+	const [fullscreenError, setFullscreenError] = useState(false);
+	const fullscreenLabel = fullscreen ? "Exit fullscreen" : "Enter fullscreen";
+	useEffect(() => {
+		const surface = surfaceRef.current;
+		if (!surface) return;
+		const doc = surface.ownerDocument;
+		const onFullscreenChange = () => setFullscreen(doc.fullscreenElement === surface);
+		doc.addEventListener("fullscreenchange", onFullscreenChange);
+		return () => doc.removeEventListener("fullscreenchange", onFullscreenChange);
+	}, []);
+	const toggleFullscreen = async () => {
+		const surface = surfaceRef.current;
+		if (!surface) return;
+		const doc = surface.ownerDocument;
+		setFullscreenError(false);
+		try {
+			if (doc.fullscreenElement === surface) await doc.exitFullscreen();
+			else await surface.requestFullscreen();
+		} catch {
+			setFullscreenError(true);
+		}
+	};
+	const closePlan = (reason: CloseReason): CloseOutcome | void => {
+		const surface = surfaceRef.current;
+		if (reason === "escape" && surface && surface.ownerDocument.fullscreenElement === surface) {
+			void toggleFullscreen();
+			return "handled-without-close";
+		}
+		onClose();
+	};
 
 	// ── pan/zoom viewport (harvested semantics: fit floor = the default) ──
 	const viewportRef = useRef<HTMLDivElement>(null);
@@ -710,37 +773,11 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	const markerId = useId().replace(/[^a-zA-Z0-9-]/g, "");
 
 	return (
-		<InteractionLayerOwner.Provider value={layer.id}>
-		<div
-			ref={rootRef}
-			data-testid="plan-popup"
-			// SESSION-SCOPED (absolute, not fixed): the chat page mounts this
-			// INSIDE the session-area div — below the drag bar, right of the
-			// sidebar. 80% + blur: the transcript ghosts through.
-			className="pointer-events-auto absolute inset-0 z-40 flex flex-col bg-background/80 p-4 backdrop-blur-sm"
-			// Ranked inside the session's bounded view stack, below app modals.
-			style={{ zIndex: 100 + layer.order }}
-			role="region"
-			aria-label="The full plan"
-			onClick={(e) => {
-				if (e.target === e.currentTarget) onClose();
-			}}
-		>
-			<div className="mb-2 flex items-center gap-2">
-				<span className="text-sm font-medium">The plan</span>
-				<span className="text-xs text-muted-foreground">live — statuses derive from your check outcomes</span>
-				<Hint label="Close" binding="escape" side="left">
-<button
-					type="button"
-					onClick={onClose}
-					aria-label="Close"
-					data-testid="plan-popup-close"
-					className="ml-auto rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-				>
-					<XIcon className="size-4" />
-				</button>
-</Hint>
-			</div>
+		<SessionViewOverlay label="The full plan" testId="plan-popup" onClose={closePlan} surfaceRef={surfaceRef} fullscreen={fullscreen} title={<>
+			<span className="lh-plan-title font-ui font-medium">Plan</span>
+			<span className="text-xs text-muted-foreground">live — statuses derive from your check outcomes</span>
+		</>}>
+			{fullscreenError && <p role="alert" className="mb-2 text-xs text-destructive">Could not change fullscreen mode.</p>}
 			<div
 				ref={viewportRef}
 				className={cn(
@@ -803,7 +840,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 									data-testid="plan-popup-fit"
 									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 								>
-									<MaximizeIcon className="size-3.5" />
+									<FocusIcon className="size-3.5" />
 								</button>
 </Hint>
 								<Hint label="Zoom in" side="bottom">
@@ -816,6 +853,17 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 									<PlusIcon className="size-3.5" />
 								</button>
 </Hint>
+								<Hint label={fullscreenLabel} binding={fullscreen ? "escape" : undefined}>
+									<button
+										type="button"
+										aria-label={fullscreenLabel}
+										onClick={() => void toggleFullscreen()}
+										data-testid="plan-popup-fullscreen"
+										className="pointer-events-auto ml-1 flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+									>
+										{fullscreen ? <MinimizeIcon className="size-3.5" /> : <MaximizeIcon className="size-3.5" />}
+									</button>
+								</Hint>
 							</div>
 						</div>
 					</>
@@ -825,7 +873,6 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 					</div>
 				)}
 			</div>
-		</div>
-		</InteractionLayerOwner.Provider>
+		</SessionViewOverlay>
 	);
 }

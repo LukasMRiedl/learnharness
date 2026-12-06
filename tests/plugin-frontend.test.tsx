@@ -654,7 +654,10 @@ describe("plugin frontend surface and native importer", () => {
 		const keys = ["window", "self", "document", "HTMLElement", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 		const saved = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 		Object.assign(globalThis, { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
-			fetch: async () => { throw new Error("Core settings unavailable"); }, IS_REACT_ACT_ENVIRONMENT: true });
+			fetch: async (url: string) => {
+				if (url === "/api/plugin-updates") return Response.json({ updates: [{ id: "manual", current: "1.0.0", latest: "1.1.0", repository: "example/manual", available: true }] });
+				throw new Error("Core settings unavailable");
+			}, IS_REACT_ACT_ENVIRONMENT: true });
 		let activated = 0, settingsMounts = 0, settingsCleanups = 0, activeSources = 0, enabled = true, refreshPosts = 0;
 		let pendingRefresh: ReturnType<typeof deferred<Response>> | undefined;
 		const actions: string[] = [], events: ServerEvent[] = [];
@@ -668,7 +671,7 @@ describe("plugin frontend surface and native importer", () => {
 			if (init?.method === "POST") { refreshPosts++; if (pendingRefresh) return pendingRefresh.promise; }
 			if (init?.method === "PUT") enabled = JSON.parse(String(init.body)).enabled;
 			const plugin = info("fixture", { enabled, status: enabled ? "active" : "disabled", repository: "example/fixture" });
-			return Response.json({ plugins: [{ ...plugin, manifest: { ...plugin.manifest!, author: "Fixture author", description: "Fixture description" } }], directory: "/fixture/writable/plugins", communityEnabled: true });
+			return Response.json({ plugins: [{ ...plugin, manifest: { ...plugin.manifest!, author: "Fixture author", description: "Fixture description" } }, info("manual", { enabled: false, status: "disabled" })], directory: "/fixture/writable/plugins", communityEnabled: true });
 		} });
 		window.__lhPluginWindow = createPluginWindowOwner(f.host);
 		const frames = new Map<string, (raw: string) => void>();
@@ -688,12 +691,19 @@ describe("plugin frontend surface and native importer", () => {
 			assert.equal(activated, 1); assert.equal(activeSources, 1); assert.equal(settingsMounts, 0);
 			assert.ok(!document.body.textContent?.includes("/fixture/writable/plugins"));
 			const ids = [...document.querySelectorAll('[data-testid]')].map(node => node.getAttribute("data-testid"));
+			assert.ok(ids.includes("plugin-install"));
+			assert.ok(ids.indexOf("plugin-install") < ids.indexOf("group-installed-plugins"));
+			assert.equal(document.querySelector('[data-testid="plugin-install"] input')?.getAttribute("accept"), ".zip,application/zip");
 			assert.ok(ids.indexOf("plugin-authoring-help") < ids.indexOf("group-installed-plugins"));
 			assert.ok(ids.indexOf("group-installed-plugins") < ids.indexOf("plugin-fixture"));
 			const installed = document.querySelector('[data-testid="group-installed-plugins"]')!;
 			assert.equal(installed.querySelector("h3")?.textContent, "Installed plugins");
 			const fixtureRow = document.querySelector('[data-testid="plugin-fixture"]')!;
 			assert.ok(installed.contains(fixtureRow));
+			assert.equal(fixtureRow.querySelector('[data-testid="plugin-uninstall"]'), null, "catalog uninstall is the only uninstall offered for a catalog package");
+			const manualRow = installed.querySelector('[data-testid="plugin-manual"]')!;
+			assert.ok(manualRow.querySelector('[data-testid="plugin-uninstall"]'));
+			assert.match(manualRow.querySelector('[data-testid="plugin-update"]')?.textContent ?? "", /Update available: v1\.1\.0/);
 			const metadata = fixtureRow.querySelector('[data-testid="community-plugin-metadata"]')!;
 			assert.deepEqual([...metadata.children].map(node => node.textContent), ["Plugin fixture", "v1.0.0", "Fixture author"]);
 			assert.equal(metadata.nextElementSibling?.textContent, "Fixture description");
@@ -791,7 +801,7 @@ describe("plugin frontend surface and native importer", () => {
 		const document = parseHTML(html).document;
 		assert.ok([...document.querySelectorAll('button')].some(button => button.textContent === "Exit restricted mode"));
 		assert.ok(document.querySelector('[data-testid="plugin-authoring-help"] [data-testid="download-plugin-authoring"]'));
-		for (const text of ["Browse", "Installed", "Manual installation", "Refresh plugins"]) assert.equal(html.includes(text), false, text);
+		for (const text of ["Browse", "Installed", "Manual installation", "Refresh plugins", "Install plugin from file"]) assert.equal(html.includes(text), false, text);
 		const core = renderToStaticMarkup(<PluginsSection origin="core" />);
 		assert.doesNotMatch(core, /Restricted mode|Browse|Manual installation|Refresh plugins/);
 	});

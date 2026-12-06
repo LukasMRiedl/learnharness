@@ -195,20 +195,16 @@ export const ReasoningTrigger = memo(
   }
 );
 
-export type ReasoningContentProps = ComponentProps<
-  typeof CollapsibleContent
-> & {
-  children: string;
-};
+export type ReasoningContentProps = ComponentProps<typeof CollapsibleContent>;
 
 // Shares message.tsx's Streamdown config (math delimiters, dark mermaid,
 // remark-breaks) — reasoning renders the same contract as message text.
-
 /** Repairs unfinished Markdown only while the thinking streams (see MessageResponse). */
-function ReasoningMarkdown({ children }: { children: string }) {
+export function ReasoningText({ children, streaming }: { children: string; streaming?: boolean }) {
   const { isStreaming } = useReasoning();
+  const active = streaming ?? isStreaming;
   return (
-    <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend} mode={isStreaming ? "streaming" : "static"} parseIncompleteMarkdown={isStreaming}>
+    <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend} mode={active ? "streaming" : "static"} parseIncompleteMarkdown={active}>
       {transformMathDelimiters(children)}
     </Streamdown>
   );
@@ -218,13 +214,13 @@ export const ReasoningContent = memo(
   ({ className, children, ...props }: ReasoningContentProps) => (
     <CollapsibleContent
       className={cn(
-        "mt-4 text-sm",
+        "mt-4 flex flex-col gap-4 text-sm",
         "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-muted-foreground outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
         className
       )}
       {...props}
     >
-      <ReasoningMarkdown>{children}</ReasoningMarkdown>
+      {typeof children === "string" ? <ReasoningText>{children}</ReasoningText> : children}
     </CollapsibleContent>
   )
 );

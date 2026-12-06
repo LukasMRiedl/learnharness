@@ -1,7 +1,7 @@
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { StatsBar, formatContextMeasurement } from "../components/stats-bar.tsx";
+import { StatsBar, contextLimitForModel, formatContextMeasurement } from "../components/stats-bar.tsx";
 import { sessionCost } from "../src/server/pricing.ts";
 import { catalogLimits } from "../components/model-picker.tsx";
 import type { ModelCatalogEntry, ModelCatalogResponse } from "../src/core/contracts.ts";
@@ -136,6 +136,22 @@ describe("catalogLimits (the stats-bar live-limits join, pure)", () => {
 			entry({ id: "gpt-x", provider: "openai", contextWindow: 400_000 }),
 		],
 	};
+
+	it("displays the catalog's native Antigravity limit despite a nominal session report", () => {
+		const provider = "antigravity";
+		const id = "gemini-4-neon";
+		const model = `${provider}:${id}`;
+		const report = { model, tokens: 1_048_576 };
+		const limits = catalogLimits({ models: [entry({ provider, id, contextWindow: 512_000 })] });
+		const limit = contextLimitForModel(model, limits, report);
+		assert.equal(limit, 512_000);
+		assert.equal(formatContextMeasurement(67_200, limit), "67.2k / 512k");
+		assert.equal(contextLimitForModel(model, limits), 512_000);
+
+		const unknownLimits = catalogLimits({ models: [entry({ provider, id, contextWindow: null })] });
+		assert.equal(contextLimitForModel(model, unknownLimits, report), null);
+		assert.equal(contextLimitForModel(model, undefined, report), null);
+	});
 
 	it("builds provider:id → contextWindow over every catalog model", () => {
 		const limits = catalogLimits(catalog);

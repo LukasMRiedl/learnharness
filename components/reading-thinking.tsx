@@ -4,6 +4,10 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "
 import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { PathInput } from "@/components/path-input";
+import { CornerDownLeftIcon } from "lucide-react";
+import { StagedImageStrip, type StagedImages } from "./staged-images";
+import { AttachFilesButton } from "./attach-files-button";
+import { attachmentBoxProps, pasteAttachmentProps } from "./attachment-box";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 
@@ -30,6 +34,9 @@ export function ReadingThinkingField({
 	onOpen,
 	claim,
 	inputRef,
+	onSend,
+	sendDisabled = false,
+	images,
 }: {
 	value: string;
 	revision: number;
@@ -38,14 +45,25 @@ export function ReadingThinkingField({
 	onEscape?: () => void;
 	/** The check waits CLOSED — Enter opens it (owner, keyboard round
 	 *  2026-10-06). The caller finishes any live dictation FIRST (the
-	 *  flush lands here — the field is the live claim), then reveals.
+	 *  flush lands here — the field is the live claim), then reveals
+	 *  and moves focus to the answer editor.
 	 *  Absent = the check is open: Enter keeps the dumping convention. */
-	onOpen?: () => void;
+	onOpen?: (origin: Element) => void;
 	/** Primary dictation claim — true while the check is behind its reveal. */
 	claim: boolean;
 	inputRef?: RefObject<HTMLDivElement | null>;
+	/** THE PAUSE SEND (owner, 2026-11-15): post this text now, pausing
+	 *  the open question. Button + ⌘/Ctrl+Enter. Absent = no send. */
+	onSend?: () => void;
+	/** A turn is running: the send waits (the button shows disabled). */
+	sendDisabled?: boolean;
+	/** Images in the box (owner, 2026-11-15): paste, or drop ONTO the box. */
+	images?: StagedImages;
 }) {
 	const controller = useOptionalInteractionLayers();
+	// The paperclip and drops target this box's editor (the caller's ref if any).
+	const ownInputRef = useRef<HTMLDivElement | null>(null);
+	const editorRef = inputRef ?? ownInputRef;
 	const [draft, setDraft] = useState(value);
 	// Appends may arrive back-to-back before React commits. Like Chat's
 	// submit mirror, this ref includes every edit synchronously.
@@ -60,18 +78,26 @@ export function ReadingThinkingField({
 		useCallback((text: string) => applyDraft(joinDictation(draftRef.current, text)), [applyDraft]),
 		claim,
 	);
+	const hasImages = (images?.images.length ?? 0) > 0;
+	const canSend = !!draft.trim() || hasImages;
 	return (
 		<div
 			data-testid="reading-thinking-field"
 			className="pointer-events-auto mb-2 rounded-2xl border bg-card/60 px-3 py-2 transition-colors focus-within:border-primary/50"
+			/* Drops ON the box stay in it (images to the strip, documents as
+			   path chips) and its paperclip menu opens above it: attachment-box.ts,
+			   shared with every "Your thinking" field. */
+			{...attachmentBoxProps(editorRef, images)}
 		>
 			<div className="pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 				Thinking while reading
 			</div>
+			{images && <StagedImageStrip images={images.images} onRemove={images.remove} notice={images.notice} onDismissNotice={images.dismissNotice} />}
 			<PathInput
-				ref={inputRef}
+				ref={editorRef}
 				value={draft}
 				onValueChange={applyDraft}
+				{...pasteAttachmentProps(images)}
 				/* py-0.5 (owner round, 2026-10-07): the scrollbar fix. Source
 				   Sans 3's font box is 22px at 16px; lh-input's 1.25 leading
 				   gives a 20px line box — the content area sticks 1px below the
@@ -93,6 +119,14 @@ export function ReadingThinkingField({
 						onEscape?.();
 						return;
 					}
+					// ⌘/Ctrl+Enter SENDS when this field can send (owner,
+					// 2026-11-15) — ahead of the open-the-check rule below.
+					if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && onSend) {
+						e.preventDefault();
+						e.stopPropagation();
+						if (!sendDisabled && (draftRef.current.trim() || hasImages)) onSend();
+						return;
+					}
 					// ENTER OPENS THE WAITING CHECK (owner, keyboard round
 					// 2026-10-06): while the check sits closed, plain Enter
 					// (and the universal ⌘/Ctrl+Enter) opens it — the dictation
@@ -101,7 +135,7 @@ export function ReadingThinkingField({
 					if (e.key === "Enter" && onOpen !== undefined && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
 						e.preventDefault();
 						e.stopPropagation();
-						onOpen();
+						onOpen(e.currentTarget);
 						return;
 					}
 					// The dock's dumping convention: plain Enter is a newline.
@@ -115,6 +149,23 @@ export function ReadingThinkingField({
 				placeholder="Whatever comes to mind as you read."
 				className="field-sizing-content lh-input max-h-40 w-full resize-none bg-transparent py-0.5 outline-none placeholder:text-muted-foreground/70"
 			/>
+			{/* Paperclip beside send (owner, 2026-11-16); shown without send too. */}
+			<div className="flex items-center justify-end gap-1 pt-1">
+				<AttachFilesButton editorRef={editorRef} compact />
+				{onSend && (
+					<button
+						type="button"
+						data-testid="reading-thinking-send"
+						aria-label="Pause question and send"
+						title="Pause question and send"
+						disabled={sendDisabled || !canSend}
+						onClick={onSend}
+						className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
+					>
+						<CornerDownLeftIcon className="size-3.5" />
+					</button>
+				)}
+			</div>
 		</div>
 	);
 }

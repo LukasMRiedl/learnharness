@@ -5,9 +5,9 @@ import {
 	useSyncExternalStore, type ReactNode, type RefObject,
 } from "react";
 
-import { capturePluginQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
+import { capturePluginQuestionKey, composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 
-export type LayerKind = "modal" | "popup" | "view";
+export type LayerKind = "modal" | "popup" | "view" | "panel";
 export type CloseReason = "escape" | "backdrop" | "outside" | "return-to" | "action" | "dismiss";
 export type CloseOutcome = "closed" | "blocked" | "handled-without-close" | "pending";
 export type LayerId = string;
@@ -80,6 +80,8 @@ export function createInteractionLayers() {
 	let intentSequence = 0;
 	const listeners = new Set<() => void>();
 	const escapes = new WeakMap<KeyboardEvent, EscapeSnapshot>();
+	const editorKeys = new WeakMap<Element, (event: KeyboardEvent) => boolean>();
+	let editorEnterConsumed = false;
 	const closing = new Set<LayerId>();
 	const slots = new Map<string, OpeningLeaseState>();
 	const leaseStates = new WeakMap<OpeningLease, OpeningLeaseState>();
@@ -158,6 +160,8 @@ export function createInteractionLayers() {
 		return !modal || belongsTo(id, modal.id);
 	};
 	const top = () => [...layers].reverse().find(layer => eligible(layer.id)) ?? null;
+	// Floating panels own dismissal while sharing the page's input controls.
+	const topBlocking = () => [...layers].reverse().find(layer => layer.kind !== "panel" && eligible(layer.id)) ?? null;
 	const ownerOf = (element: Element | null): InteractionLayer | null => {
 		for (let node = element; node; node = node.parentElement) {
 			const layer = [...layers].reverse().find(candidate => candidate.rootRef.current === node);
@@ -171,7 +175,7 @@ export function createInteractionLayers() {
 		if (owner && !eligible(owner.id)) return false;
 		const modal = activeModal();
 		if (modal && !(owner && belongsTo(owner.id, modal.id))) return false;
-		const foreground = top();
+		const foreground = topBlocking();
 		// A popup owns explicit keyboard actions while open; covered fields
 		// in its otherwise-active modal must not receive global commands.
 		if (foreground?.kind === "popup" && !(owner && belongsTo(owner.id, foreground.id))) return false;
@@ -206,6 +210,7 @@ export function createInteractionLayers() {
 		observeFocus() { focusRevision++; },
 		getLayer: get,
 		getTopLayer: top,
+		getTopBlockingLayer: topBlocking,
 		getActiveModal: activeModal,
 		belongsTo,
 		ownerOf,
@@ -354,11 +359,37 @@ export function createInteractionLayers() {
 			}
 			return anchor?.ownerDocument.body ?? (typeof document === "undefined" ? null : document.body);
 		},
+		registerEditorKeys(editor: HTMLElement, handle: (event: KeyboardEvent) => boolean) {
+			editorKeys.set(editor, handle);
+			return () => { if (editorKeys.get(editor) === handle) editorKeys.delete(editor); };
+		},
 		captureKeyDown(event: KeyboardEvent) {
 			// Observe original ownership for action shortcuts too: a leaf closing
 			// a foreground must not expose the background to the same key.
-			snapshotEscape(event);
-			capturePluginQuestionKey(event);
+			const snapshot = snapshotEscape(event);
+			// An open editor suggestion list owns its keys before the host's
+			// capture-time question cycling/submit and floating panel Escape.
+			const target = event.target as HTMLElement | null;
+			const editorKey = target && editorKeys.get(target);
+			const composing = composingQuestionKey(event);
+			if (event.key === "Enter" && !composing) {
+				// A held Enter must not submit through the field exposed by its command.
+				if (event.repeat && editorEnterConsumed) { event.preventDefault(); event.stopPropagation(); return; }
+				editorEnterConsumed = false;
+			}
+			if (editorKey && !composing && target.ownerDocument.activeElement === target && elementEligible(target) && editorKey(event)) {
+				if (event.key === "Enter") editorEnterConsumed = true;
+				return;
+			}
+			// A floating panel dismisses before the shared page's field shortcuts.
+			if (event.key === "Escape" && snapshot.owner?.kind === "panel" && !composing) {
+				if (store.dispatchEscape(event) !== null) event.stopPropagation();
+				return;
+			}
+			// Sheet editing must not trigger the global plugin-question submit.
+			if (!(event.key === "Enter" && event.target instanceof Element && ownerOf(event.target)?.kind === "panel")) {
+				capturePluginQuestionKey(event);
+			}
 			if (event.key === "Tab") event.preventDefault();
 		},
 		getEventOwner(event: KeyEvent): InteractionLayer | null { return snapshotEscape(event).owner; },

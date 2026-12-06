@@ -275,6 +275,36 @@ after(() => {
 });
 
 describe("teacher chat flow (scripted model)", () => {
+	it("a validated answer through another provider releases the parked Antigravity worker", async (t) => {
+		const { parkAntigravityProcess, unparkAntigravityProcess } =
+			await import("../src/agent/antigravity/live-processes.ts");
+		const chat = createConfiguredChat("Test: provider switch after a question");
+		createdChats.push(chat.id);
+		chatStore.saveMessages(chat.id, [newUserMessage("Teach me."), {
+			...fauxAssistantMessage([fauxToolCall("quiz", QUIZ_INPUT, { id: "call-1" })], { stopReason: "toolUse" }),
+			id: "antigravity-question", provider: "antigravity", model: "gemini-4-neon",
+		}]);
+		let killed = false;
+		const worker = {
+			owner: Symbol("provider-switch"), sessionId: chat.id, toolCallIds: ["call-1"],
+			kill: async () => { killed = true; }, forceCleanupSync: () => {},
+		};
+		t.after(() => unparkAntigravityProcess(worker));
+		parkAntigravityProcess(worker, true);
+		const { engine } = scriptedTeacher(() => [() => {
+			assert.equal(killed, true);
+			return fauxAssistantMessage("Answer received through the new provider.");
+		}]);
+		const invalid = await handleChatRequest(post(chat.id, { type: "text" }), agentFactory(engine));
+		assert.equal(invalid.status, 400);
+		assert.equal(killed, false);
+		await drainTurn(post(chat.id, {
+			type: "answer", toolCallId: "call-1", answer: gradedAnswer(QUIZ_INPUT, ["Mercury"]),
+		}), agentFactory(engine));
+		assert.equal(killed, true);
+		assert.ok(chatStore.getChat(chat.id)!.messages.some((message) => message.role === "toolResult" && message.toolCallId === "call-1"));
+	});
+
 	it("quiz tool call persists as a pending part; the answer continues the lesson", async () => {
 		const { engine, calls } = scriptedTeacher(defaultLesson);
 		const chat = createConfiguredChat("Test: solar system");

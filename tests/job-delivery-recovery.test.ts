@@ -72,11 +72,25 @@ afterEach(() => {
 });
 after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
+test("recovery scans all job files once even when multiple chats have pending deliveries", (t) => {
+	const first = pending(chat(true).id);
+	const second = pending(chat(true).id);
+	const read = t.mock.method(stores.jobStore, "listJobs");
+	sweep();
+	assert.deepEqual(read.mock.calls.map((call) => call.arguments), [[]]);
+	assert.equal(stores.jobStore.getJob(first.job.id)?.delivery?.status, "pending");
+	assert.equal(stores.jobStore.getJob(second.job.id)?.delivery?.status, "pending");
+});
+
+// A worktree may itself live under a protected folder such as .codex.
+const pdfFixture = path.join(directory, "sample-3page.pdf");
+fs.copyFileSync(path.join(import.meta.dirname, "fixtures", "sample-3page.pdf"), pdfFixture);
+
 for (const [kind, input] of Object.entries({
 	research: { question: "Saved research question", context: "Saved context" },
 	demo: { title: "Fixture", brief: "Saved demo brief" },
 	visual: { brief: "Saved figure brief" },
-	pdf: { path: path.join(import.meta.dirname, "fixtures", "sample-3page.pdf"), question: "Saved PDF question" },
+	pdf: { path: pdfFixture, question: "Saved PDF question" },
 })) test(`${kind}: dispatch saves input before spawn and does not overwrite it on repeated dispatch`, async () => {
 	const owner = chat();
 	let spawns = 0;
@@ -304,6 +318,26 @@ test("deleting legacy completed work needs no preceding recovery poll", async ()
 	assert(outcome.ok);
 	assert.equal(stores.jobStore.getJob(old.id), null);
 	assert.equal(stores.chatStore.getChat(owner.id), null);
+});
+
+test("deleting a chat releases its pending Antigravity learner question", async (t) => {
+	const { parkAntigravityProcess, findParkedAntigravityProcess, unparkAntigravityProcess } =
+		await import("../src/agent/antigravity/live-processes.ts");
+	const owner = chat(true);
+	let killed = false;
+	const worker = {
+		owner: Symbol("deletion-test"), sessionId: owner.id, toolCallIds: ["pending-question"],
+		kill: async () => { killed = true; }, forceCleanupSync: () => {},
+	};
+	t.after(() => unparkAntigravityProcess(worker));
+	parkAntigravityProcess(worker, true);
+	assert(beginTurn(owner.id));
+	assert.equal((await deleteChatSession(owner.id, "preserve-graph")).ok, false);
+	assert.equal(killed, false);
+	endTurn(owner.id);
+	assert.equal((await deleteChatSession(owner.id, "preserve-graph")).ok, true);
+	assert.equal(killed, true);
+	assert.equal(findParkedAntigravityProcess(worker.toolCallIds, worker.owner, owner.id), null);
 });
 
 test("deletion still refuses a computing worker or a live turn", async () => {
