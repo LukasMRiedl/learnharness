@@ -1,5 +1,7 @@
 # Current basis: original main, version 0.8.0
 
+For the maintained feature-by-feature comparison, see [Differences from the original](fork-differences.md). This page records the port, validation, and historical provenance.
+
 Since 2026-12-06, `custom/original-main-v0.8` starts directly at original `main` commit `58553c6a980ac0f396524c7ae462cf497d0dbd29`. This includes the v0.8.0 tag (`0aecb368`) and all subsequent upstream changes through that main commit. The previous branch `custom/windows-antigravity` at `110fa925` remains available for rollback and provenance. The port carries forward existing functionality without keeping the Joao branch as its Git base.
 
 Preserved additions include Antigravity ACP and Windows sign-in, model context limits and compaction, the Windows desktop launcher, cheat sheets and exports, attachment/draft persistence, Device Sync, ZIP plugin lifecycle, session reading/plan/thinking improvements, and slash commands. Upstream's plugin catalog, Pi 1.7.0, Pele/Temml rendering, image-safe compaction, probe recovery, and editor/Windows fixes remain in place. The update feed now points to `LukasMRiedl/learnharness`, not Joao's releases.

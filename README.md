@@ -2,7 +2,7 @@
 
 This fork by **LukasMRiedl** is based directly on [the original LearnHarness main](https://github.com/amosblomqvist/learnharness), including version **0.8.0** and subsequent fixes through `58553c6a`. It adds the existing Windows launcher, Antigravity integration, cheat sheets, session UI improvements, and slash commands.
 
-**[Changes and maintenance](docs/local-fork-changes.md)** · **[Windows launcher](tools/windows-launcher/README.md)** · **[Fork issues](https://github.com/LukasMRiedl/learnharness/issues)**
+**[Differences from the original](docs/fork-differences.md)** · **[Changes and maintenance](docs/local-fork-changes.md)** · **[Windows launcher](tools/windows-launcher/README.md)** · **[Fork issues](https://github.com/LukasMRiedl/learnharness/issues)**
 
 The previous Joao-based branch is retained as history. Some features were ported from it; their authorship is recorded in [NOTICE.md](NOTICE.md). Future upstream updates come from `amosblomqvist/learnharness:main`. Official downloads below belong to the original project and do not include these additional customizations. This fork currently publishes source code only. The AGPL-3.0-only license is unchanged.
 
