@@ -9,11 +9,11 @@ Reviewed on **December 6, 2026**, against freshly fetched repository refs:
 | Repository | Compared revision |
 | --- | --- |
 | Original `main` | [`58553c6a980ac0f396524c7ae462cf497d0dbd29`](https://github.com/amosblomqvist/learnharness/commit/58553c6a980ac0f396524c7ae462cf497d0dbd29) |
-| Fork `custom/original-main-v0.8` | [`c6ed915bd001fbc6d80960ee13aab61414af9e0e`](https://github.com/LukasMRiedl/learnharness/commit/c6ed915bd001fbc6d80960ee13aab61414af9e0e) |
+| Fork `custom/original-main-v0.8` | [`14836d77a05c0aff1f425f8dfa13be3d3b7babb1`](https://github.com/LukasMRiedl/learnharness/commit/14836d77a05c0aff1f425f8dfa13be3d3b7babb1) |
 
 Both revisions use version **0.8.0**. Original v0.8 features already included in both revisions are not counted as fork additions. The application revision above is pinned separately from subsequent documentation-only commits to avoid a self-referencing revision number.
 
-The audited baseline changes **319 files**, with **35,199 additions and 1,729 deletions**, including tests and documentation. These are snapshot statistics, not a live counter. [View the complete baseline diff](https://github.com/LukasMRiedl/learnharness/compare/58553c6a980ac0f396524c7ae462cf497d0dbd29...c6ed915bd001fbc6d80960ee13aab61414af9e0e).
+The audited baseline changes **323 files**, with **35,626 additions and 1,738 deletions**, including tests and documentation. These are snapshot statistics, not a live counter. [View the complete baseline diff](https://github.com/LukasMRiedl/learnharness/compare/58553c6a980ac0f396524c7ae462cf497d0dbd29...14836d77a05c0aff1f425f8dfa13be3d3b7babb1).
 
 This inventory was checked against source code. It does not claim that every integration was exercised live during the review. Build and port validation are recorded separately in [Changes and maintenance](local-fork-changes.md).
 
