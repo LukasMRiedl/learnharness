@@ -34,7 +34,7 @@ await once(listener, "listening");
 const port = listener.address().port;
 await new Promise(resolve => listener.close(resolve));
 const origin = `http://127.0.0.1:${port}`;
-const env = { ...probeEnv(process.env, home), LH_DEVICE_DIR: path.join(home, "device"), LH_SYNC_DIR: path.join(home, "sync"), CODEX_HOME: path.join(home, "codex"), CLAUDE_CONFIG_DIR: path.join(home, "claude") };
+const env = { ...probeEnv(process.env, home), LH_DEVICE_DIR: path.join(home, "device"), CODEX_HOME: path.join(home, "codex"), CLAUDE_CONFIG_DIR: path.join(home, "claude") };
 const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], { cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
 let logs = "", browser;
 server.stdout.on("data", chunk => { logs += chunk; });

@@ -4,7 +4,7 @@ For the maintained feature-by-feature comparison, see [Differences from the orig
 
 Since 2026-12-06, `custom/original-main-v0.8` starts directly at original `main` commit `58553c6a980ac0f396524c7ae462cf497d0dbd29`. This includes the v0.8.0 tag (`0aecb368`) and all subsequent upstream changes through that main commit. The previous branch `custom/windows-antigravity` at `110fa925` remains available for rollback and provenance. The port carries forward existing functionality without keeping the Joao branch as its Git base.
 
-Preserved additions include Antigravity ACP and Windows sign-in, model context limits and compaction, the Windows desktop launcher, cheat sheets and exports, attachment/draft persistence, Device Sync, ZIP plugin lifecycle, session reading/plan/thinking improvements, and slash commands. Upstream's plugin catalog, Pi 1.7.0, Pele/Temml rendering, image-safe compaction, probe recovery, and editor/Windows fixes remain in place. The update feed now points to `LukasMRiedl/learnharness`, not Joao's releases.
+Preserved additions include Antigravity ACP and Windows sign-in, model context limits and compaction, the Windows desktop launcher, cheat sheets and exports, attachment/draft persistence, session reading/plan/thinking improvements, and slash commands. Upstream's plugin catalog, Pi 1.7.0, Pele/Temml rendering, image-safe compaction, probe recovery, and editor/Windows fixes remain in place. The update feed now points to `LukasMRiedl/learnharness`, not Joao's releases.
 
 ## Validation of this port (2026-12-06)
 
@@ -21,9 +21,18 @@ Preserved additions include Antigravity ACP and Windows sign-in, model context l
 - The isolated production-browser regression in `scripts/smoke-composer-send.mjs` passes delayed sends with and without the sheet, open-sheet insertion and persistence, failed-send recovery, and protection of a newer draft on both success and failure. It uses disposable data and intercepted model requests.
 - The ready installation is `app-0.8.0-cheatsheet-search`, selected for the next manual launcher start. The active learning app was not restarted.
 - All 16 comparison groups were reviewed against original v0.8.0 and current original main. See [the overlap audit](v0.8-overlap-audit.md); the feature inventory now distinguishes new capabilities, extensions, and design alternatives.
+## Native plugin lifecycle and optional Git sync (2026-12-06)
+
+- Removed the extra manual ZIP installer/update/uninstall endpoints and UI, and the optional `onUninstall` SDK extension. The original v0.8 catalog and local installation script remain; existing installed packages and data are preserved.
+- Removed custom Device Sync, its transports/host/encryption, startup hooks, API/UI, cross-device session locks and tray-host lifetime. Removed the exclusive `ssh2` and `@types/ssh2` dependencies. Device-local draft/keymap persistence and the shared atomic writer remain.
+- Installed and enabled LearnHarness Git 0.1.2 via the native catalog in the local Windows learning profile. No repository, remote, schedule or automatic push was configured because the owner has not used synchronization. No data migration or upload took place.
+- Targeted removal regressions: 240 chat/compaction/settings/desktop/data-preservation tests passed. Plugin regression run: 94 of 99 passed; five unchanged original tests fail at Windows symlink creation with `EPERM`. The original local-install npm fixture passes with Git Bash as its temporary script shell.
+- The catalog-checksummed Git plugin passed an isolated real-Git Windows backup/sync test against a disposable local bare repository. Its separate upstream suite passed 288/314; the remaining tests require unsupported Windows filenames, symlink permissions or POSIX permission semantics. This is not a claim that every upstream test passed.
+- Production build (including TypeScript and regenerated plugin authoring kit), ESLint on all changed TypeScript files, and the isolated production-browser composer/cheat-sheet regression pass.
+- See [Git backup and retired Device Sync](device-sync.md) for behavioral limitations and preparation before the first remote upload.
 ## Future updates
 
-Use `upstream = https://github.com/amosblomqvist/learnharness.git` and integrate `upstream/main` on the maintained branch. Do not merge Joao releases as the application base. Check overlap with custom additions and validate against isolated data before switching an installation. The existing learning, authentication, and sync storage locations remain unchanged.
+Use `upstream = https://github.com/amosblomqvist/learnharness.git` and integrate `upstream/main` on the maintained branch. Do not merge Joao releases as the application base. Check overlap with custom additions and validate against isolated data before switching an installation. The existing learning and authentication storage locations remain unchanged. Legacy Device Sync files are preserved but no longer used.
 
 ## Historical port record
 

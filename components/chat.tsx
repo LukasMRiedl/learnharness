@@ -139,7 +139,6 @@ import {
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
 import { PauseQuestionDialog, pauseConfirmed, rememberPauseConfirmed } from "@/components/pause-question-dialog";
-import { useDeviceSync } from "@/components/use-device-sync";
 
 // Transcript and dock share the DIN reading frame.
 const COLUMN = "lh-transcript-column mx-auto w-full px-6";
@@ -1344,10 +1343,7 @@ export function Chat({
 	// recovers from it. Later compaction requires new input instead.
 	const retryable = !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
-	// DEVICE SYNC (owner, 2026-11-15): mid-turn on another device → read-only here.
-	const { status: syncStatus } = useDeviceSync();
-	const remoteLock = syncStatus?.locks.find((lock) => lock.chatId === chatId) ?? null;
-	const sendAllowed = !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied && !remoteLock;
+	const sendAllowed = !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
 	const pendingTextTarget = textTarget();
 	const pendingTextInput = !!pendingTextTarget && !!pluginManager?.hasPendingSubmissionInput(pendingTextTarget);
 	const pendingThinkingTarget = thinkingTarget();
@@ -1853,7 +1849,7 @@ export function Chat({
 	};
 	const draftUnavailable = recording.active ? "Finish dictation first."
 		: submissionRunner.occupied ? "Wait for the current submission to finish."
-		: reconciliation !== "ready" || compacting || remoteLock ? "The session is temporarily unavailable." : undefined;
+		: reconciliation !== "ready" || compacting ? "The session is temporarily unavailable." : undefined;
 	const learningDraftUnavailable = draftUnavailable ?? (taskOwnsDock && !slashSideSegment ? "No current step for a side conversation." : undefined);
 	const checkUnavailable = draftUnavailable ?? (taskOwnsDock ? "Finish the current question or task first."
 		: kind === "practice" ? "Available in teaching sessions." : undefined);
@@ -2364,11 +2360,8 @@ export function Chat({
 					onPrepareThinking={prepareThinking}
 					pendingThinkingInput={pendingThinkingInput}
 					onPreparePluginQuestion={preparePluginQuestion}
-					preparing={submissionRunner.occupied || !!remoteLock}
-					preparationStatus={<>
-						{preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
-						{remoteLock && <p role="status" data-testid="remote-session-lock" className="px-4 py-2 text-sm text-muted-foreground">Active on {remoteLock.deviceName}. This session is read-only here until that turn finishes.</p>}
-					</>}
+					preparing={submissionRunner.occupied}
+					preparationStatus={preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
 					pluginQuestion={pendingPlugin}
 					pluginDraft={pendingPlugin ? pluginQuestionDraft(pendingPlugin) : undefined}
 					pluginAvailable={!!pendingPlugin && pluginQuestionAvailability?.questionId === pendingPlugin.questionId && pluginQuestionAvailability.status === "available"}
@@ -2388,7 +2381,7 @@ export function Chat({
 						snapshot: activeProblem.pluginProblem, occurrence: activeProblemOccurrence, chatId, draft: pluginProblemDraft(activeProblem.pluginProblem),
 						available: pluginProblemAvailability?.problemId === activeProblem.pluginProblem.problemId && pluginProblemAvailability.status === "available",
 						ready: !busy && !compacting && reconciliation === "ready", reconciliation: activeProblemOf(canonicalMessages)?.pluginProblem?.problemId === activeProblem.pluginProblem.problemId ? reconciliation : "syncing",
-						prepareSubmission: preparePluginProblem, send, preparing: submissionRunner.occupied || !!remoteLock, compactionRunning: compacting, onEscape: dictation.cancel, thinkingImages: problemThinkingImages,
+						prepareSubmission: preparePluginProblem, send, preparing: submissionRunner.occupied, compactionRunning: compacting, onEscape: dictation.cancel, thinkingImages: problemThinkingImages,
 					} : undefined}
 					compactionRunning={compacting}
 					onSubmitThinking={submitThinking}

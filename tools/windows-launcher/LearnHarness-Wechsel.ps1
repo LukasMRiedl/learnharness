@@ -167,7 +167,6 @@ try {
     New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
     $env:LH_DATA_DIR = $learningData
     $env:LH_AUTH_FILE = Join-Path $stateDirectory 'auth.json'
-    $env:LH_SYNC_DIR = Join-Path $stateDirectory 'sync'
     $env:LH_DEVICE_DIR = Join-Path $stateDirectory 'device'
     $env:LH_DESKTOP_PROFILE = Join-Path $stateDirectory 'electron'
     $env:LH_DESKTOP_ELECTRON = $electronExecutable

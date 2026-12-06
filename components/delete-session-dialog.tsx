@@ -3,7 +3,6 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { forgetChatDrafts } from "@/components/draft-store";
-import { SyncDeleteNotice, useSyncDeleteGate, type SyncDeleteGate } from "@/components/sync-delete-notice";
 import type { ChatDeleteMode, ChatListItem, FolderDeletionScope } from "@/src/core";
 
 /** The graph-traces checkbox copy (owner, 2026-09-24 flow rework — was
@@ -90,7 +89,6 @@ export function DeleteSessionDialog({
 }) {
 	const [traces, setTraces] = useState(false);
 	const [busy, setBusy] = useState(false);
-	const { gate: syncGate, reset: resetSyncGate } = useSyncDeleteGate();
 	// Retry IS pressing Delete again: the mode always derives from the
 	// checkbox's current state (a toggle between failure and retry is a
 	// change of intent, honored as such — the checkbox is disabled while
@@ -100,7 +98,6 @@ export function DeleteSessionDialog({
 	// Fresh state per session: closing resets, opening a new chat starts clean.
 	useEffect(() => {
 		if (!chat) {
-			resetSyncGate();
 			setTraces(false);
 			setBusy(false);
 			setFailure(null);
@@ -108,7 +105,7 @@ export function DeleteSessionDialog({
 	}, [chat]);
 
 	const run = async () => {
-		if (!chat || busy || (syncGate && !syncGate.approved)) return;
+		if (!chat || busy) return;
 		const mode: ChatDeleteMode = traces ? "delete-nodes" : "preserve-graph";
 		setBusy(true);
 		setFailure(null);
@@ -146,7 +143,6 @@ export function DeleteSessionDialog({
 				onTraces={(next) => setTraces(next)}
 				onClose={onClose}
 				onRun={() => void run()}
-				syncGate={syncGate}
 				renderFrame={(frame) => <HostDialog open frame={frame} onClose={() => {
 					if (busy) return "blocked";
 					onClose(); return "closed";
@@ -165,8 +161,6 @@ export function DeleteSessionBody({
 	onClose,
 	onRun,
 	renderFrame,
-	syncGate,
-	syncWhat = "this session",
 	copy = SESSION_DELETE_COPY,
 }: {
 	chat: Pick<ChatListItem, "id" | "title">;
@@ -178,10 +172,6 @@ export function DeleteSessionBody({
 	onClose: () => void;
 	onRun: () => void;
 	renderFrame?: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
-	/** Device Sync on: the extra everywhere-approval gates Delete. */
-	syncGate?: SyncDeleteGate;
-	/** What the Device Sync approval names ("this session", a folder, …). */
-	syncWhat?: string;
 	/** The wording; the folder Delete reuses this exact surface. */
 	copy?: DeleteDialogCopy;
 }) {
@@ -223,7 +213,6 @@ export function DeleteSessionBody({
 					<span className="mt-1 block text-xs text-muted-foreground">{copy.traces.body}</span>
 				</span>
 			</label>
-			{syncGate && <SyncDeleteNotice gate={syncGate} disabled={busy} what={syncWhat} />}
 			{failure && (
 				<div
 					role="alert"
@@ -259,7 +248,7 @@ export function DeleteSessionBody({
 					type="button"
 					data-testid="delete-confirm"
 					onClick={onRun}
-					disabled={busy || (syncGate !== undefined && !syncGate.approved)}
+					disabled={busy}
 					className="rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40"
 				>
 					{busy ? "Deleting…" : "Delete"}
@@ -285,19 +274,16 @@ export function DeleteFolderDialog({
 	const [traces, setTraces] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [failure, setFailure] = useState<{ code: string; error: string } | null>(null);
-	// Device Sync on: a folder delete reaches every device, like a session's.
-	const { gate: syncGate, reset: resetSyncGate } = useSyncDeleteGate();
 	useEffect(() => {
 		if (!folder) {
 			setTraces(false);
 			setBusy(false);
 			setFailure(null);
-			resetSyncGate();
 		}
 	}, [folder]);
 
 	const run = async () => {
-		if (!folder || busy || (syncGate && !syncGate.approved)) return;
+		if (!folder || busy) return;
 		const mode: ChatDeleteMode = traces ? "delete-nodes" : "preserve-graph";
 		setBusy(true);
 		setFailure(null);
@@ -328,8 +314,6 @@ export function DeleteFolderDialog({
 	return <DeleteSessionBody
 				chat={{ id: folder.id, title: folder.name }}
 				copy={folder.copy}
-				syncGate={syncGate}
-				syncWhat="this folder and its contents"
 				traces={traces}
 				busy={busy}
 				failure={failure}

@@ -453,23 +453,18 @@ async function compact(deps: CompactionDeps, chatId: string, manual: boolean): P
 }
 
 /** Record ownership before the summarizer or any status listener runs. */
-function startCompaction(deps: CompactionDeps, chatId: string, waitForSync?: () => Promise<void>): Promise<CompactionResult> {
+function startCompaction(deps: CompactionDeps, chatId: string, manual = false): Promise<CompactionResult> {
 	const inFlight = state().inFlight;
-	const run = Promise.resolve().then(async () => {
-		// A cycle that started earlier may already have sampled its holds.
-		// Later cycles see this claim, so drain just the existing one.
-		if (waitForSync) await waitForSync();
-		return compact(deps, chatId, waitForSync !== undefined);
-	}).finally(() => {
+	const run = Promise.resolve().then(() => compact(deps, chatId, manual)).finally(() => {
 		if (inFlight.get(chatId) === run) inFlight.delete(chatId);
 	});
 	inFlight.set(chatId, run);
 	return run;
 }
 
-export async function compactManually(deps: CompactionDeps, chatId: string, waitForSync: () => Promise<void>): Promise<CompactionResult> {
+export async function compactManually(deps: CompactionDeps, chatId: string): Promise<CompactionResult> {
 	if (compactionInFlight(chatId) || isTurnRunning(chatId) || deps.canStart?.() === false) return "busy";
-	return startCompaction(deps, chatId, waitForSync);
+	return startCompaction(deps, chatId, true);
 }
 
 /**

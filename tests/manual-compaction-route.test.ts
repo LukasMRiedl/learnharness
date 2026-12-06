@@ -3,12 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-manual-compaction-"));
 process.env.LH_DATA_DIR = path.join(root, "data");
-process.env.LH_SYNC_DIR = path.join(root, "sync");
 process.env.LH_AUTH_FILE = path.join(root, "auth.json");
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 const fetch = globalThis.fetch;
@@ -21,13 +19,10 @@ const { activeCompactionOf, newMessageId, newUserMessage, pendingQuestionOf, toL
 const { subscribe } = await import("../src/core/events.ts");
 const { MODELS_NOT_CONFIGURED_CODE } = await import("../src/core/settings.ts");
 const { awaitCompaction, compactionInFlight, projectedContextTokens } = await import("../src/server/compaction.ts");
-const { deviceSync } = await import("../src/server/device-sync.ts");
 const { claimPreparingTurn } = await import("../src/server/turn-preparation.ts");
 const { isTurnRunning } = await import("../src/server/turn-liveness.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { writeSettings } = await import("../src/store/settings.ts");
-const { cloudFolderStore } = await import("../src/sync/folder-store.ts");
-const { PeerSyncFolder } = await import("../src/sync/peer.ts");
 
 const faux = createFauxCore({});
 const model = { ...faux.getModel(), provider: "offline-manual-compaction", id: "route" };
@@ -140,90 +135,13 @@ test("an empty summary leaves the record intact and releases the gate for retry"
 	assert.deepEqual(await (await send(id)).json(), { ok: true, status: "compacted" });
 });
 
-test("unknown, locally owned and remotely locked sessions are refused before model selection", async () => {
+test("unknown and locally owned sessions are refused before model selection", async () => {
 	assert.equal((await send("unknown-chat")).status, 404);
 	const id = chatStore.createChat("No model configured").id;
 	const owner = claimPreparingTurn(id)!;
 	try { assert.equal((await send(id)).status, 409); }
 	finally { owner.finish(); }
-	const previous = Reflect.get(globalThis, "__lhDeviceSync");
-	Reflect.set(globalThis, "__lhDeviceSync", { remoteLockFor: () => ({ deviceName: "Other device" }) });
-	try {
-		const response = await send(id);
-		assert.equal(response.status, 409);
-		assert.match(await response.text(), /Other device/);
-	} finally { Reflect.set(globalThis, "__lhDeviceSync", previous); }
 	const noModel = await send(id);
 	assert.equal(noModel.status, 503);
 	assert.equal((await noModel.json()).code, MODELS_NOT_CONFIGURED_CODE);
-});
-
-test("the route holds the session while an earlier sync cycle finishes, then summarizes the refreshed record", { timeout: 10_000 }, async () => {
-	const id = savedChat(...history());
-	const waiting = Promise.withResolvers<void>();
-	const synced = Promise.withResolvers<void>();
-	const previous = Reflect.get(globalThis, "__lhDeviceSync");
-	Reflect.set(globalThis, "__lhDeviceSync", {
-		remoteLockFor: () => null,
-		waitForCurrentCycle: () => { waiting.resolve(); return synced.promise; },
-	});
-	let summaryInput: string | undefined;
-	faux.setResponses([(context) => {
-		summaryInput = JSON.stringify(context.messages);
-		return fauxAssistantMessage("Summary of the synchronized lesson.");
-	}]);
-	const request = send(id);
-	try {
-		await Promise.race([waiting.promise, request.then(async (response) => assert.fail(await response.clone().text()))]);
-		assert.equal(compactionInFlight(id), true);
-		assert.equal(summaryInput, undefined);
-		assert.equal((await send(id)).status, 409);
-		const replacement = [newUserMessage("SYNCHRONIZED EARLIER LESSON"), ...history().slice(1)];
-		chatStore.saveMessages(id, replacement);
-		synced.resolve();
-		assert.deepEqual(await (await request).json(), { ok: true, status: "compacted" });
-		assert.match(summaryInput ?? "", /SYNCHRONIZED EARLIER LESSON/);
-		assert.deepEqual(chatStore.getChat(id)?.messages.slice(0, -1), replacement);
-	} finally {
-		synced.resolve();
-		await request;
-		Reflect.set(globalThis, "__lhDeviceSync", previous);
-	}
-});
-
-test("Device Sync advertises and releases the compaction lock in a local test folder", { timeout: 10_000 }, async () => {
-	const id = savedChat(...history());
-	const target = path.join(root, "peer");
-	fs.mkdirSync(target);
-	const sync = deviceSync();
-	const entered = Promise.withResolvers<void>();
-	const release = Promise.withResolvers<void>();
-	faux.setResponses([async () => {
-		entered.resolve();
-		await release.promise;
-		return fauxAssistantMessage("Summary from a synced device.");
-	}]);
-	let request: Promise<Response> | undefined;
-	try {
-		await sync.connect({ endpoint: { kind: "folder", path: target }, target: { kind: "create", name: "Offline compaction" } });
-		const status = sync.status();
-		assert.ok(status.sync);
-		const folder = new PeerSyncFolder(cloudFolderStore(target), status.sync.id, null);
-		const lockIsPresent = async () => (await folder.listLocks()).some((lock) => lock.chatId === id && lock.deviceId === status.deviceId);
-		const expectLock = async (present: boolean) => {
-			const end = Date.now() + 2000;
-			while (Date.now() < end && await lockIsPresent() !== present) await delay(20);
-			assert.equal(await lockIsPresent(), present);
-		};
-		request = send(id);
-		await Promise.race([entered.promise, request.then(async (response) => assert.fail(await response.clone().text()))]);
-		await expectLock(true);
-		release.resolve();
-		assert.deepEqual(await (await request).json(), { ok: true, status: "compacted" });
-		await expectLock(false);
-	} finally {
-		release.resolve();
-		await request;
-		sync.disconnect();
-	}
 });

@@ -1,7 +1,7 @@
 /**
  * CHEAT SHEETS (owner, 2026-11-26): data/cheatsheets/<chatId>.md, one per
- * session, created on the first addition or edit. Device Sync carries them
- * when its "Cheat sheets" toggle is on; deleting a session deletes its sheet.
+ * session, created on the first addition or edit. Deleting a session
+ * deletes its sheet.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";

@@ -27,8 +27,6 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
 import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
-import { useDeviceSync } from "@/components/use-device-sync";
-import { SyncIndicatorView } from "@/components/sync-indicator";
 import { KeymapPersistence } from "@/components/keymap-persistence";
 import { PluginWidgets } from "@/components/plugins";
 import { PluginSidebarActions } from "@/components/plugin-chrome";
@@ -465,7 +463,6 @@ function SessionsSidebar({ pinnedHome }: { pinnedHome: boolean }) {
 	const pathname = usePathname();
 	const router = useRouter();
 	const { open: openSettings } = useSettingsDialog();
-	const { status: syncStatus } = useDeviceSync();
 
 	/* New session (owner, 2026-09-13): NO POST — the button opens the
 	   sessionless draft view; the session is created only when the first
@@ -1081,8 +1078,6 @@ function SessionsSidebar({ pinnedHome }: { pinnedHome: boolean }) {
 								Settings
 							</button>
 						</Hint>
-						{/* Device Sync (owner, 2026-11-15): status + conflict badge. */}
-						<SyncIndicatorView status={syncStatus} onOpen={() => openSettings("sync")} />
 					</div>
 				</div>
 

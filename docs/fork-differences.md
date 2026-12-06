@@ -44,7 +44,7 @@ The 16,384-token reserve, 150,000-token fallback, safe conversation boundaries, 
 
 - An unset threshold means **Auto: 90% of the model context window**, capped to leave at least 16,384 tokens of reserve. When the window is unknown, the fallback is 150,000 tokens. Explicit thresholds remain supported and are bounded by the available window.
 - `/compact` requests immediate compaction even below the automatic threshold.
-- Manual compaction respects running responses, concurrent compaction, synchronization, and remote device locks. It preserves the active task and recent learner input at valid interaction boundaries.
+- Manual compaction respects running responses and concurrent compaction. It preserves the active task and recent learner input at valid interaction boundaries.
 - Antigravity has a separate UTF-8 transfer budget of **190,976 bytes**, independent of the model's token window. Images use a reference allowance for that budget.
 - Large Antigravity histories can be summarized in sections. Summaries are bounded; empty or persistently oversized results are rejected.
 - Gemini 4 Neon has an additional compaction trigger cap of **495,616 tokens**. This is a compaction safeguard, not its advertised model context limit.
@@ -82,7 +82,7 @@ Plan, side conversations, and the next Practice problem already have upstream UI
 - Edit Markdown directly, with automatic saving and visible save/error status.
 - Open at the **bottom** each time; preserve relative reading position when switching between editing and preview.
 - Export to **PDF, Word DOCX, Markdown, or plain text**. Electron uses a native PDF save dialog; the browser uses a print view.
-- Include cheat sheets as a separate optional sync category and remove them when their session is deleted.
+- Remove cheat sheets when their session is deleted. Git-based backup can include their Markdown files with the learning data.
 
 DOCX exports preserve common document structure, but mathematical expressions remain source text. PDF output renders mathematics. Cheat sheets are learner-maintained notes, not an automatically generated summary of every lesson.
 
@@ -167,42 +167,23 @@ The agent's existing `read` tool gains structured support for:
 
 Archive entries use paths such as `archive.zip!/folder/document.docx` without extracting them to disk. Spreadsheet formulas are not recalculated. Old binary `.xls` and `.ppt` files receive a conversion hint. Existing file-access rules and read pagination still apply, with additional archive size, encryption, and path checks; a document read attaches at most eight images per excerpt.
 
-## 12. Device Sync
+## 12. Git-based backup and synchronization
 
-Device Sync is a new subsystem, with these capabilities:
+The custom Device Sync subsystem was removed on December 6, 2026. Backup and synchronization can instead use the existing [LearnHarness Git community plugin](https://github.com/heohlee/learnharness-git), installed through the original v0.8 catalog. This is an optional third-party plugin available to upstream users too, not a fork-only synchronization implementation.
 
-- Connect through SSH/SFTP, an externally synchronized cloud folder, or an integrated LearnHarness host on another computer. A computer can also use its own integrated host directly.
-- Create or join named syncs, switch between them, and see member devices.
-- Synchronize in the background, recover after offline periods, select a polling interval, and sync immediately.
-- On joining, merge local learning data or set it aside first. Create a safety copy before the initial sync and restore set-aside data later.
-- Preview conflicts and choose the local version, remote version, or, for suitable session conflicts, keep both as separate sessions.
-- Merge graph ledgers and propagate deletions, while treating missing cloud blobs as incomplete transfer rather than deletion.
-- Protect active sessions with device locks and require an additional deletion acknowledgement when other devices are affected.
+The local installation has catalog version 0.1.2 enabled. No learning-data Git repository, remote, schedule or automatic push was configured because synchronization has not yet been used. Installing this fork's source or binary does not automatically install the plugin or publish learning data.
 
-Sessions, jobs, and core graph data always synchronize. **Layout, settings, plugins, prompts/themes, and cheat sheets** are separately switchable and enabled by default. External source documents, credentials, and device-local drafts are excluded. Sync safety copies cover the defined sync categories, not every file on the device. See [Device Sync](device-sync.md).
+## 13. Retired sync hosting and encryption
 
-## 13. Sync encryption and hosting
+The built-in SSH/cloud-folder/host transports, encrypted sync scopes, peer/device locks, sync-delete prompts and host tray lifetime were removed. Existing learning records and legacy sync files/backups are left untouched. The app no longer starts the old sync service or reads its configuration. Device-local drafts and keyboard persistence remain independent and supported.
 
-- Device keys and confirmed SSH host fingerprints; changed host identity blocks synchronization.
-- Password-protected encrypted syncs, mandatory for integrated hosting and optional for cloud-folder or SSH syncs.
-- Encrypted content and separate device write areas. The sync name and some storage metadata remain visible.
-- An integrated host for private LAN/Tailscale connections, with limits on repeated failed password attempts.
-- System-protected stored sync keys in supported packaged desktop environments; a private file is used where suitable system storage is unavailable.
-- Separate disconnect and forget actions, both preserving local learning records.
-- On Windows/Linux, a packaged app hosting a sync can remain in the tray after its window closes.
+The Git plugin does not replace active-session device locks, synchronize with running app writes, or refresh every native data view after a pull. Use one device at a time and complete active work before pulling. A private Git remote is not the former password-encrypted sync format. Before enabling uploads, review which files Git will track, including any runtime or private plugin files under the data directory. See [Git backup and retired Device Sync](device-sync.md).
 
-## 14. Manual plugin lifecycle
+## 14. Plugin lifecycle now follows original v0.8
 
-The original plugin catalog already installs, validates, updates, and uninstalls packages. Original v0.8 also documents manual copy/extraction and provides a local installation script with staged replacement and preservation of plugin data. The fork adds an in-app lifecycle for manually owned community plugins:
+The additional manual ZIP preview/drop installer, direct off-catalog update API, whole-folder uninstall API and `onUninstall` extension were removed. Installation, updates and data-preserving removal use the original catalog. The original documented manual copy/extraction and local-build installation script remain available.
 
-- Install built plugin ZIPs by selection or drop, after a preview of name, version, author, ID, and executable parts.
-- Validate manifests, compatibility, paths, entry points, and size limits. Newly installed plugins remain disabled unless explicitly enabled.
-- Check an optional GitHub repository for release updates and update code while preserving plugin data.
-- Uninstall with a clear explanation of whether the operation removes package data, a development checkout, or only a link.
-- Provide plugin authors with `onUninstall`, including a reasoned cancellation result and a bounded cleanup opportunity.
-
-Catalog-owned plugins retain their separate management path. The existing Community/Restricted Mode controls also apply to these new APIs. Manually uninstalling a package can delete its stored data; this differs from the catalog's data-preserving uninstall path.
-
+Existing plugin packages and their saved data are not removed or relabelled as catalog-owned. Manually installed packages are still discovered normally; they continue to use their existing manual update path unless deliberately moved to catalog ownership. No separate Plugin Manager plugin is installed.
 ## 15. Other runtime changes
 
 - Extend empty-response handling to reasoning-only responses without visible text or tool calls, with controlled recovery on supported provider paths and clearer errors.
@@ -222,7 +203,7 @@ Upstream already supervises its desktop backend, checks readiness, publishes pla
 - Build fork macOS releases unsigned and unnotarized, while keeping the original repository's signing requirements.
 - Add a GitHub Pages download site, attribution notices, and guides for the additional integrations and maintenance paths.
 - Exclude private profiles and device data from build output.
-- Add 15 direct runtime dependencies and two type dependencies, chiefly for document processing, exports, archives, and SSH. Existing locked dependency versions are not changed in the audited baseline.
+- Add 14 direct runtime dependencies and one type dependency, chiefly for document processing, exports, and archives. The SSH runtime and type dependencies were removed with Device Sync.
 - Add or update regression tests for these features. Their presence does not imply a newly completed all-green test run.
 
 ## Keeping this comparison current

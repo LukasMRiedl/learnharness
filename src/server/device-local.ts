@@ -2,7 +2,7 @@
  * DEVICE-ONLY STORE (owner, 2026-11-16): small per-device documents the
  * browser cannot keep — the desktop server's port (hence the page origin)
  * changes every launch, wiping localStorage/IndexedDB. Lives in DEVICE_DIR,
- * outside the data dir, so Device Sync never sees it.
+ * outside the data dir.
  *
  * Keys are an allowlist, never paths: "keymap", or a composer draft key
  * ("chat:<id>", "new:<mode>", "home:<mode>", "opening:<id>").

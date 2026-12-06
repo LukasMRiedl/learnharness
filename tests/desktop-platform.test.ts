@@ -13,7 +13,6 @@ const mainSource = readFileSync(mainFile, "utf8");
 const mainRequire = createRequire(mainFile);
 
 function desktopTestRequire(id: string) {
-	if (id === "./sync-ipc.cjs") return { attachSyncChild() { throw new Error("Desktop VM tests never start a sync child"); } };
 	return mainRequire(id);
 }
 

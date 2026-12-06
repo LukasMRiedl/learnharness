@@ -5,7 +5,6 @@ import { assertAntigravityPromptByteCountFits } from "../agent/antigravity/promp
 import { releaseParkedAntigravitySession } from "../agent/antigravity/live-processes.ts";
 import { antigravityContextPromptBytes } from "./antigravity-provider.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
-import { deviceSync } from "./device-sync.ts";
 import {
 	createPracticeAgent,
 	createProberAgent,
@@ -238,8 +237,6 @@ function conversationModelUnavailable(provider: string): Response {
 export async function handleManualCompaction(chatId: string): Promise<Response> {
 	const notFound = () => Response.json({ error: "Unknown chat" }, { status: 404 });
 	const conflict = () => {
-		const lock = deviceSync().remoteLockFor(chatId);
-		if (lock) return Response.json({ error: `This session is active on ${lock.deviceName} right now.` }, { status: 409 });
 		if (isTurnRunning(chatId) || compactionInFlight(chatId)) {
 			return Response.json({ error: "This session already has a turn or compaction in progress." }, { status: 409 });
 		}
@@ -266,7 +263,6 @@ export async function handleManualCompaction(chatId: string): Promise<Response> 
 	catch { return conversationModelUnavailable(conversation.provider); }
 	const modelId = `${engine.model.provider}:${engine.model.id}`;
 	const capturedConversation = JSON.stringify(conversation);
-	const sync = deviceSync();
 	const kind = record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe";
 	const systemPrompt = conversation.provider === ANTIGRAVITY_PROVIDER
 		? conversationInstructions(kind === "teach" ? "teacher" : kind === "probe" ? "prober" : "practice", engine.model, effective.agent.prompts)
@@ -275,7 +271,6 @@ export async function handleManualCompaction(chatId: string): Promise<Response> 
 		chatStore: stores.chatStore,
 		engine,
 		canStart: () => {
-			if (sync.remoteLockFor(chatId)) return false;
 			const current = stores.chatStore.getChat(chatId);
 			return current?.createdAt === record.createdAt && current.kind === record.kind &&
 				JSON.stringify(resolveConversationSpec(current.settings, effectiveSettings().models.strong)) === capturedConversation;
@@ -285,7 +280,7 @@ export async function handleManualCompaction(chatId: string): Promise<Response> 
 		includeReasoning: effective.compaction.includeReasoning,
 		thresholdTokens: compactionThresholdForModel(effective.compaction.thresholdTokens, engine.model, record.messages, catalogContextLimits().get(modelId)),
 		systemPromptTokens: Math.ceil(systemPrompt.length / 4),
-	}, chatId, () => sync.waitForCurrentCycle());
+	}, chatId);
 	if (result === "not-found") return notFound();
 	if (result === "busy") return conflict() ?? Response.json({ error: "The session changed during compaction. Try again." }, { status: 409 });
 	if (result === "failed") return Response.json({ error: "Context compaction failed. Try again." }, { status: 502 });
@@ -415,12 +410,6 @@ export async function handleChatInput(
 	}
 	if ((input.type === "plugin-question-answer" || input.type === "plugin-problem-submission" || input.type === "pause-question") && isTurnRunning(chatId))
 		return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
-	// DEVICE SYNC (owner, 2026-11-15): a session mid-turn on ANOTHER device is
-	// read-only here until that turn ends — two devices never write one session.
-	if (input.type !== "steers") {
-		const remoteLock = deviceSync().remoteLockFor(chatId);
-		if (remoteLock) return Response.json({ error: `This session is active on ${remoteLock.deviceName} right now. It opens here when that turn finishes.` }, { status: 409 });
-	}
 	let questionResolver: QuestionTypeResolver | undefined;
 	let problemResolver: ProblemTypeResolver | undefined;
 	if (input.type === "plugin-problem-submission") {
