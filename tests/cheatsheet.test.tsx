@@ -3,15 +3,11 @@
  * from answers and edited by hand; deleted with the session; exported as
  * PDF (print HTML), .docx, .md and .txt.
  */
-import React from "react";
-(globalThis as Record<string, unknown>).React = React;
-
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
-import { renderToStaticMarkup } from "react-dom/server";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-cheatsheet-"));
 process.env.LH_DATA_DIR = path.join(root, "data");
@@ -22,7 +18,6 @@ const sheets = await import("../src/server/cheatsheets.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { deleteIdleChatRecord } = await import("../src/server/chats.ts");
 const route = await import("../app/api/chats/[id]/cheatsheet/route.ts");
-const { SessionRow } = await import("../components/sidebar.tsx");
 
 const params = (id: string) => ({ params: Promise.resolve({ id }) });
 const req = (id: string, init?: RequestInit, query = "") => new Request(`http://localhost/api/chats/${id}/cheatsheet${query}`, init);
@@ -85,15 +80,5 @@ describe("the cheat sheet API", () => {
 		assert.match(html, /<math/, "math renders as MathML");
 		assert.match(html, /<h1 class="lh-title">DAI: TE<\/h1>/);
 		assert.equal((await route.GET(req("chat_missing"), params("chat_missing"))).status, 404);
-	});
-});
-
-describe("the sidebar", () => {
-	it("every session row carries the cheat-sheet icon when opening is wired", () => {
-		const chat = { id: "chat_x", title: "DAI", createdAt: "", updatedAt: "" } as never;
-		const html = renderToStaticMarkup(<SessionRow chat={chat} active={false} onOpen={() => {}} onOpenCheatSheet={() => {}} />);
-		assert.match(html, /data-testid="session-cheatsheet"/);
-		assert.match(html, /aria-label="Open the cheat sheet for DAI"/);
-		assert.doesNotMatch(html, /<button[^>]*>(?:(?!<\/button>).)*<button/s, "no nested buttons");
 	});
 });

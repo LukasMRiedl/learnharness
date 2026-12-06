@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
-import { DumbbellIcon, FolderPlusIcon, NotebookPen, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
@@ -330,14 +330,11 @@ export function SessionRow({
 	onContextMenu,
 	depth = 0,
 	compact = false,
-	onOpenCheatSheet,
 }: {
 	chat: ChatListItem;
 	compact?: boolean;
 	active: boolean;
 	onOpen: () => void;
-	/** Open this session's cheat sheet (owner, 2026-11-26: icon on every row). */
-	onOpenCheatSheet?: () => void;
 	/** Folder depth in the sidebar tree (0 = unfiled). */
 	depth?: number;
 	/** Keyboard-cycle highlight (shortcut wave A: Alt+↑/↓ + Alt+Enter) —
@@ -373,14 +370,6 @@ export function SessionRow({
 			{(chat.kind ?? "teach") === "practice" && (
 				<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label="Practice session" />
 			)}
-			{/* A span inside the row button (no nested <button>); the session's
-			    top bar has the keyboard-reachable Cheat sheet button. */}
-			{onOpenCheatSheet && <span role="button" tabIndex={-1} aria-label={`Open the cheat sheet for ${chat.title}`} title="Cheat sheet"
-				data-testid="session-cheatsheet"
-				onClick={(e) => { e.stopPropagation(); e.preventDefault(); onOpenCheatSheet(); }}
-				className="flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground/70 transition-colors hover:bg-background hover:text-foreground">
-				<NotebookPen aria-hidden="true" className="size-3.5" />
-			</span>}
 		</button>
 	);
 }
@@ -806,17 +795,6 @@ function SessionsSidebar({ pinnedHome }: { pinnedHome: boolean }) {
 							onOpen={() => {
 								setKbdIndex(null);
 								router.push(`/chat/${c.id}`);
-							}}
-							onOpenCheatSheet={() => {
-								setKbdIndex(null);
-								const session = `/chat/${encodeURIComponent(c.id)}`;
-								if (pathname === session) {
-									const url = new URL(window.location.href);
-									url.searchParams.set("view", "cheatsheet");
-									window.history.replaceState(null, "", url);
-								} else {
-									router.push(`${session}?view=cheatsheet`);
-								}
 							}}
 							onContextMenu={(e) => openContext(e, c)}
 						/>
