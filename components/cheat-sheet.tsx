@@ -7,10 +7,12 @@
  * Exports: PDF (light, desktop app), Word, Markdown, plain text.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Download, NotebookPen } from "lucide-react";
+import { Download, NotebookPen, SearchIcon } from "lucide-react";
 import { useStickToBottom } from "use-stick-to-bottom";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { SessionViewOverlay } from "@/components/session-view-overlay";
+import { SessionFind } from "@/components/session-find";
+import type { SessionScrollContext } from "@/components/session-navigation";
 import { Button } from "@/components/ui/button";
 import { cheatSheetFileName } from "@/src/core";
 
@@ -26,6 +28,7 @@ export function CheatSheet({ chatId, title, onClose }: { chatId: string; title: 
 	const api = `/api/chats/${encodeURIComponent(chatId)}/cheatsheet`;
 	const [markdown, setMarkdown] = useState<string | null>(null);
 	const [editing, setEditing] = useState(false);
+	const [findOpen, setFindOpen] = useState(false);
 	const [save, setSave] = useState<SaveState>("saved");
 	const [error, setError] = useState("");
 	const [exportOpen, setExportOpen] = useState(false);
@@ -108,31 +111,42 @@ export function CheatSheet({ chatId, title, onClose }: { chatId: string; title: 
 	// Switching Edit/view keeps your place: the same relative position in the
 	// sheet, since the rendered and plain heights differ.
 	const { scrollRef, contentRef, stopScroll } = useStickToBottom({ initial: "instant", resize: "instant" });
+	const scrollContextRef = useRef<SessionScrollContext | null>(null);
+	scrollContextRef.current = { scrollRef, stopScroll };
 	const place = useRef<number | null>(null);
-	const keepPlace = () => {
-		stopScroll();
+	const keepPlace = useCallback(() => {
+		scrollContextRef.current?.stopScroll();
 		const el = scrollRef.current;
 		if (!el) return;
 		const room = el.scrollHeight - el.clientHeight;
 		place.current = room > 0 ? el.scrollTop / room : 0;
-	};
+	}, [scrollRef]);
 	useLayoutEffect(() => {
 		const el = scrollRef.current, ratio = place.current;
 		if (!el || ratio === null) return;
 		place.current = null;
 		el.scrollTop = ratio * (el.scrollHeight - el.clientHeight);
-	}, [editing]);
+	}, [editing, findOpen]);
+	const changeFindOpen = useCallback((open: boolean) => {
+		setFindOpen(open);
+		if (open) { keepPlace(); setEditing(false); }
+	}, [keepPlace]);
 
 	const saveLabel = save === "saving" ? "Saving…" : save === "unsaved" ? "Unsaved" : save === "error" ? "Not saved" : "Saved";
-	return <SessionViewOverlay letterSheet label="Cheat sheet" testId="cheat-sheet-popup" onClose={close} title={<>
+	return <SessionViewOverlay letterSheet label="Cheat sheet" testId="cheat-sheet-popup" onClose={reason => {
+		if (reason === "escape" && findOpen) { setFindOpen(false); return "handled-without-close"; }
+		return close();
+	}} title={<>
 		<div className="flex min-w-0 flex-1 items-center gap-2">
 			<NotebookPen aria-hidden="true" className="size-4 shrink-0 text-muted-foreground max-sm:hidden" />
 			<h1 className="lh-plan-title min-w-0 truncate font-ui font-medium">Cheat sheet</h1>
 		</div>
 		<div className="lh-no-drag flex shrink-0 items-center gap-2">
 				{markdown !== null && <span data-testid="cheat-sheet-save" className="font-ui text-xs text-muted-foreground max-sm:sr-only">{saveLabel}</span>}
+				<Button type="button" variant={findOpen ? "default" : "outline"} size="sm" aria-label="Find in cheat sheet" aria-expanded={findOpen} disabled={markdown === null}
+					onClick={() => changeFindOpen(!findOpen)}><SearchIcon aria-hidden="true" className="size-3.5" /></Button>
 				<Button type="button" variant={editing ? "default" : "outline"} size="sm" data-testid="cheat-sheet-edit" disabled={markdown === null}
-					onClick={() => { if (editing) void flush(); keepPlace(); setEditing(!editing); }}>{editing ? "Done" : "Edit"}</Button>
+					onClick={() => { if (editing) void flush(); setFindOpen(false); keepPlace(); setEditing(!editing); }}>{editing ? "Done" : "Edit"}</Button>
 				<div className="relative">
 					<Button type="button" variant="outline" size="sm" data-testid="cheat-sheet-export" disabled={!markdown?.trim()} aria-expanded={exportOpen} onClick={() => setExportOpen(!exportOpen)}>
 						<Download aria-hidden="true" className="size-3.5" />Export
@@ -144,12 +158,13 @@ export function CheatSheet({ chatId, title, onClose }: { chatId: string; title: 
 				</div>
 		</div>
 	</>}>
+		<SessionFind scopeRef={scrollRef} scrollContextRef={scrollContextRef} cheatSheet={{ open: findOpen, onOpenChange: changeFindOpen }} />
 		{(error || notice) && <p role={error ? "alert" : "status"} className={`lh-transcript-column mx-auto w-full px-6 pt-3 text-xs ${error ? "text-destructive" : "text-muted-foreground"}`}>{error || notice}</p>}
 		<div ref={scrollRef} data-cheat-sheet-scroll="" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
 			<div ref={contentRef} className="px-1 py-2">
 				{markdown === null ? (!error && <p className="text-sm text-muted-foreground">Opening…</p>)
 					: editing ? <MarkdownSource value={markdown} onChange={edit} />
-					: markdown.trim() ? <div data-testid="cheat-sheet-view"><MessageResponse>{markdown}</MessageResponse></div>
+					: markdown.trim() ? <div data-testid="cheat-sheet-view" data-session-find-root=""><MessageResponse>{markdown}</MessageResponse></div>
 						: <div data-testid="cheat-sheet-empty" className="rounded-md border border-dashed p-6 text-sm text-muted-foreground">
 							This cheat sheet is empty. Add a teacher answer with the <strong>+</strong> next to it in the session, or select part of an answer and choose <strong>Add to cheat sheet</strong>. You can also click <strong>Edit</strong> and write your own.
 						</div>}

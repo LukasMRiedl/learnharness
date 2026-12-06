@@ -2013,7 +2013,7 @@ export function Chat({
 				</TopBar>
 				</div>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={{ renderFrom, loadMore: loadOlder }} />
+				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={{ renderFrom, loadMore: loadOlder }} shortcutEnabled={!showCheatSheet} />
 				<div className="lh-reading-layout relative min-h-0 flex-1">
 				<div ref={sessionFindScopeRef} className="lh-reading-sheet flex min-h-0 min-w-0">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>

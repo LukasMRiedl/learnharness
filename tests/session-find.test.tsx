@@ -62,6 +62,18 @@ describe("sessionFindRanges — the displayed-text DOM seam", () => {
 		document.body.innerHTML = html;
 	}
 
+	it("scopes cheat sheet matches to its rendered Markdown, including inline markup and code", () => {
+		mount(`<div data-session-find-root><p>chain rule in the chat</p></div>
+			<div id="sheet"><p>chain rule in the sheet controls</p>
+				<div data-session-find-root><p>chain <strong>rule</strong></p><pre><code>chain rule</code></pre></div>
+			</div>`);
+		const sheet = document.querySelector<HTMLElement>("#sheet")!;
+		const ranges = sessionFindRanges(sheet, "chain rule");
+		assert.equal(ranges.length, 2);
+		assert.equal(ranges[0]!.endContainer.parentElement?.tagName, "STRONG");
+		assert.equal(ranges[1]!.startContainer.parentElement?.tagName, "CODE");
+	});
+
 	it("matches text spanning inline markup, never across blocks", () => {
 		mount(`<div data-session-find-root="">
 			<p data-testid="p1">chain <strong>rule</strong> lives here</p>
@@ -327,7 +339,7 @@ describe("injectFindStyles — ::highlight rules ship outside the PostCSS pipeli
 		document.body.innerHTML = html;
 	};
 
-	it("injects both rules once, idempotently", () => {
+	it("injects the session and cheat sheet rules once, idempotently", () => {
 		document.head.innerHTML = "";
 		injectFindStyles();
 		injectFindStyles();
@@ -336,6 +348,8 @@ describe("injectFindStyles — ::highlight rules ship outside the PostCSS pipeli
 		const css = styles[0]!.textContent ?? "";
 		assert.ok(css.includes("::highlight(lh-session-find) {"));
 		assert.ok(css.includes("::highlight(lh-session-find-active) {"));
+		assert.ok(css.includes("::highlight(lh-cheat-sheet-find) {"));
+		assert.ok(css.includes("::highlight(lh-cheat-sheet-find-active) {"));
 	});
 });
 

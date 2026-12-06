@@ -12,6 +12,7 @@ import { hasLegacyInteractionForeground, isInteractionScopeEligible } from "./pl
 
 export const SESSION_FIND_HIGHLIGHT = "lh-session-find";
 export const SESSION_FIND_ACTIVE_HIGHLIGHT = "lh-session-find-active";
+const CHEAT_SHEET_FIND_HIGHLIGHT = "lh-cheat-sheet-find";
 
 /** ::highlight() rules live OUTSIDE globals.css on purpose: the PostCSS/
  *  Tailwind v4 pipeline rejects the Custom Highlight pseudo-element as a
@@ -22,29 +23,29 @@ export function injectFindStyles(): void {
 	if (document.getElementById(FIND_STYLE_ID)) return;
 	const style = document.createElement("style");
 	style.id = FIND_STYLE_ID;
-	style.textContent = `
-::highlight(${SESSION_FIND_HIGHLIGHT}) { background-color: color-mix(in oklab, var(--primary) 25%, transparent); }
-::highlight(${SESSION_FIND_ACTIVE_HIGHLIGHT}) { background-color: var(--primary); color: var(--primary-foreground); }`;
+	style.textContent = [SESSION_FIND_HIGHLIGHT, CHEAT_SHEET_FIND_HIGHLIGHT].map(name => `
+::highlight(${name}) { background-color: color-mix(in oklab, var(--primary) 25%, transparent); }
+::highlight(${name}-active) { background-color: var(--primary); color: var(--primary-foreground); }`).join("\n");
 	document.head.appendChild(style);
 }
 
-export function clearSessionFindHighlights(): void {
+export function clearSessionFindHighlights(name = SESSION_FIND_HIGHLIGHT): void {
 	if (typeof CSS === "undefined") return;
-	CSS.highlights?.delete(SESSION_FIND_HIGHLIGHT);
-	CSS.highlights?.delete(SESSION_FIND_ACTIVE_HIGHLIGHT);
+	CSS.highlights?.delete(name);
+	CSS.highlights?.delete(`${name}-active`);
 }
 
-function publishActiveHighlight(range: Range | undefined): void {
+function publishActiveHighlight(range: Range | undefined, name: string): void {
 	if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") return;
 	const active = new Highlight();
 	active.priority = 1;
 	if (range) active.add(range);
-	CSS.highlights.set(SESSION_FIND_ACTIVE_HIGHLIGHT, active);
+	CSS.highlights.set(`${name}-active`, active);
 }
 
-function publishHighlights(ranges: readonly Range[], index: number): void {
+function publishHighlights(ranges: readonly Range[], index: number, name: string): void {
 	if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") return;
-	let all = CSS.highlights.get(SESSION_FIND_HIGHLIGHT);
+	let all = CSS.highlights.get(name);
 	if (all) {
 		const next = new Set<AbstractRange>(ranges);
 		for (const old of all) if (!next.has(old)) all.delete(old);
@@ -52,9 +53,9 @@ function publishHighlights(ranges: readonly Range[], index: number): void {
 	} else {
 		all = new Highlight();
 		for (const range of ranges) all.add(range);
-		CSS.highlights.set(SESSION_FIND_HIGHLIGHT, all);
+		CSS.highlights.set(name, all);
 	}
-	publishActiveHighlight(ranges[index]);
+	publishActiveHighlight(ranges[index], name);
 }
 
 /** One-Esc law: a surfaced menu/dialog/cheat sheet outranks this non-modal
@@ -66,13 +67,20 @@ export function sessionFindHasForegroundLayer(doc: Document, scope?: HTMLElement
 
 /** Mounted for the lifetime of ONE Chat (which is keyed by chatId). Closing
  * keeps the query and reading position. The bar lives outside the scope. */
-export function SessionFind({ scopeRef, scrollContextRef, history }: {
-	scopeRef: RefObject<HTMLDivElement | null>;
+export function SessionFind({ scopeRef, scrollContextRef, history, cheatSheet, shortcutEnabled = true }: {
+	scopeRef: RefObject<HTMLElement | null>;
 	scrollContextRef: RefObject<SessionScrollContext | null>;
 	history?: { renderFrom: number; loadMore: () => void };
+	cheatSheet?: { open: boolean; onOpenChange: (open: boolean) => void };
+	shortcutEnabled?: boolean;
 }) {
 	const controller = useOptionalInteractionLayers();
-	const [open, setOpen] = useState(false);
+	const [sessionOpen, setSessionOpen] = useState(false);
+	const open = cheatSheet?.open ?? sessionOpen;
+	const setOpen = cheatSheet?.onOpenChange ?? setSessionOpen;
+	const highlightName = cheatSheet ? CHEAT_SHEET_FIND_HIGHLIGHT : SESSION_FIND_HIGHLIGHT;
+	const testId = cheatSheet ? "cheat-sheet-find" : "session-find";
+	const inputLabel = cheatSheet ? "Find in cheat sheet" : "Find in session";
 	const [query, setQuery] = useState("");
 	const [ready, setReady] = useState(false);
 	const [result, setResult] = useState({ query: "", index: -1, count: 0, renderFrom: 0 });
@@ -95,30 +103,32 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 		indexLease.current?.dispose();
 		indexLease.current = null;
 		rangesRef.current = [];
-		clearSessionFindHighlights();
-	}, []);
+		clearSessionFindHighlights(highlightName);
+	}, [highlightName]);
 
-	const close = useCallback(() => {
+	const close = useCallback(() => setOpen(false), [setOpen]);
+	useEffect(() => {
+		if (open) return;
 		discardIndex();
 		setReady(false);
-		setOpen(false);
 		if (isInteractionScopeEligible(previousFocus.current, controller)) previousFocus.current!.focus({ preventScroll: true });
-	}, [controller, discardIndex]);
+		previousFocus.current = null;
+	}, [open, controller, discardIndex]);
 
 	useEffect(() => {
 		const onFind = () => {
-			if (!isInteractionScopeEligible(scopeRef.current, controller)) return;
-			if (!open) previousFocus.current = document.activeElement as HTMLElement | null;
+			if (!shortcutEnabled || !isInteractionScopeEligible(scopeRef.current, controller)) return;
 			setOpen(true);
 			// A second Mod+F focuses/selects the retained query, not a second bar.
 			if (open) { inputRef.current?.focus({ preventScroll: true }); inputRef.current?.select(); }
 		};
 		window.addEventListener(kbdEventForAction("find"), onFind);
 		return () => window.removeEventListener(kbdEventForAction("find"), onFind);
-	}, [open, controller, scopeRef]);
+	}, [open, controller, scopeRef, setOpen, shortcutEnabled]);
 
 	useEffect(() => {
 		if (!open || !isInteractionScopeEligible(scopeRef.current, controller)) return;
+		previousFocus.current = document.activeElement as HTMLElement | null;
 		inputRef.current?.focus({ preventScroll: true });
 		inputRef.current?.select();
 		const onEscape = (event: KeyboardEvent) => {
@@ -157,7 +167,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 			indexRef.current = -1;
 			identityRef.current = null;
 			rangesRef.current = [];
-			clearSessionFindHighlights();
+			clearSessionFindHighlights(highlightName);
 		}
 
 		let cancelled = false;
@@ -192,7 +202,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 			setResult((old) => old.query === query && old.index === active && old.count === ranges.length && old.renderFrom === renderFrom
 				? old : { query, index: active, count: ranges.length, renderFrom });
 			setReady(true);
-			publishHighlights(ranges, active);
+			publishHighlights(ranges, active, highlightName);
 			if (selectFirst && ranges[active]) {
 				selectFirstRef.current = false;
 				scrollSessionTarget(ranges[active]!, scope, scrollContextRef.current);
@@ -238,7 +248,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 			release();
 			if (cancelSearch.current === release) cancelSearch.current = null;
 		};
-	}, [open, query, renderFrom, loadMore, scopeRef, scrollContextRef]);
+	}, [open, query, renderFrom, loadMore, scopeRef, scrollContextRef, highlightName]);
 
 	useEffect(() => {
 		if (query) return;
@@ -256,7 +266,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 		indexRef.current = index;
 		identityRef.current = ranges[index] ? sessionRangeIdentity(ranges[index]!) : null;
 		setResult((old) => ({ ...old, index }));
-		publishActiveHighlight(ranges[index]);
+		publishActiveHighlight(ranges[index], highlightName);
 		if (ranges[index] && scopeRef.current) scrollSessionTarget(ranges[index]!, scopeRef.current, scrollContextRef.current);
 	};
 
@@ -267,9 +277,9 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	return (
 		<div
 			role="search"
-			aria-label="Session Find"
-			data-testid="session-find"
-			className="lh-no-drag flex h-10 shrink-0 items-center gap-2 border-b border-border px-6 font-ui text-sm"
+			aria-label={cheatSheet ? "Cheat sheet Find" : "Session Find"}
+			data-testid={testId}
+			className={`lh-no-drag flex h-10 shrink-0 items-center gap-2 border-b border-border font-ui text-sm ${cheatSheet ? "px-1" : "px-6"}`}
 			onKeyDown={(event) => {
 				if (event.key === "Enter") {
 					event.stopPropagation(); // NEVER reach question/global Enter submits.
@@ -288,14 +298,14 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 			<SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
 			<input
 				ref={inputRef}
-				aria-label="Find in session"
-				placeholder="Find in session…"
+				aria-label={inputLabel}
+				placeholder={`${inputLabel}…`}
 				value={query}
 				onChange={(event) => {
 					const next = event.target.value;
 					if (next) {
 						cancelSearch.current?.();
-						clearSessionFindHighlights();
+						clearSessionFindHighlights(highlightName);
 					} else discardIndex();
 					setReady(false);
 					setQuery(next);
@@ -303,7 +313,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 				spellCheck={false}
 				className="lh-input min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
 			/>
-			<output aria-live="polite" aria-busy={!!query && (!current || partial)} data-testid="session-find-count" className="shrink-0 text-xs tabular-nums text-muted-foreground">
+			<output aria-live="polite" aria-busy={!!query && (!current || partial)} data-testid={`${testId}-count`} className="shrink-0 text-xs tabular-nums text-muted-foreground">
 				{query ? current ? `${result.index + 1}/${result.count}${partial ? "+" : ""}` : "…" : ""}
 			</output>
 			<button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" className={buttonClass}

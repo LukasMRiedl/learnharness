@@ -69,6 +69,7 @@ Typing `/` in a supported multiline composer opens a filtered command menu. Arro
 - Persist a Markdown cheat sheet for each session.
 - Add complete teacher answers with `+`, or add selected passages from the selection menu.
 - Open it from the session header, sidebar, or `/cheatsheet`.
+- Search its rendered content with the search button or Ctrl/Cmd+F, with highlighted matches, a match count, and previous/next navigation (Shift+Enter/Enter). Search stays inside the sheet; Escape closes the search before the sheet. Searching while editing switches to the preview without discarding edits.
 - Edit Markdown directly, with automatic saving and visible save/error status.
 - Open at the **bottom** each time; preserve relative reading position when switching between editing and preview.
 - Export to **PDF, Word DOCX, Markdown, or plain text**. Electron uses a native PDF save dialog; the browser uses a print view.

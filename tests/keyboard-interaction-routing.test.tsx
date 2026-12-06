@@ -1,4 +1,4 @@
-import React, { act, useCallback, useRef } from "react";
+import React, { act, useCallback, useRef, useState } from "react";
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
@@ -19,9 +19,11 @@ import { useChainNavigation, chainRow } from "../components/chain-navigation.ts"
 import { QuestionDock } from "../components/question-dock.tsx";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 import { SessionFind } from "../components/session-find.tsx";
+import { CheatSheet } from "../components/cheat-sheet.tsx";
 import { Composer } from "../components/composer.tsx";
 import { SessionViewOverlay } from "../components/session-view-overlay.tsx";
 import { ownPluginQuestionKeys } from "../components/plugin-question-keys.ts";
+import { installModalDom } from "./modal-dom.ts";
 
 let root: Root | undefined;
 let cleanup: (() => void) | undefined;
@@ -155,6 +157,128 @@ function Shortcuts() {
 	const router = { bfcacheId: "keyboard-fixture", back() {}, forward() {}, refresh() {}, push() {}, replace() {}, prefetch() {} };
 	return <AppRouterContext.Provider value={router}><KeyboardShortcuts /></AppRouterContext.Provider>;
 }
+
+it("the session cheat sheet button and Mod+F search the sheet, and Escape closes one surface at a time", async (test) => {
+	const f = fixture();
+	const stub = (target: object, key: string, value: unknown) => {
+		const previous = Object.getOwnPropertyDescriptor(target, key);
+		Object.defineProperty(target, key, { configurable: true, writable: true, value });
+		test.after(() => {
+			if (previous) Object.defineProperty(target, key, previous);
+			else Reflect.deleteProperty(target, key);
+		});
+	};
+	const restoreModalDom = installModalDom(f.dom);
+	const originalCleanup = cleanup;
+	cleanup = () => { restoreModalDom(); originalCleanup?.(); };
+	stub(document, "oninput", null);
+	stub(f.dom.window.HTMLInputElement.prototype, "select", () => {});
+	stub(window, "getSelection", () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }));
+	const computedStyle = window.getComputedStyle;
+	stub(window, "getComputedStyle", (element: Element) => {
+		const style = computedStyle(element);
+		return ["STRONG", "SPAN", "CODE"].includes(element.tagName) ? { ...style, display: "inline" } : style;
+	});
+	stub(globalThis, "ResizeObserver", class { observe() {} disconnect() {} });
+	const highlights = new Map<string, Set<Range>>();
+	stub(globalThis, "CSS", { highlights });
+	stub(globalThis, "Highlight", class extends Set<Range> { priority = 0; });
+	const markdown = "Initial **sheet** content.";
+	const saved: string[] = [];
+	test.mock.method(globalThis, "fetch", async (_url: RequestInfo | URL, request?: RequestInit) => {
+		if (request?.method === "PUT") {
+			saved.push(JSON.parse(String(request.body)).markdown);
+			return new Response(null, { status: 204 });
+		}
+		return Response.json({ markdown });
+	});
+	function Scene() {
+		const chat = useRef<HTMLDivElement>(null), scroll = useRef(null);
+		const [sheet, setSheet] = useState(true);
+		return <><Shortcuts /><SessionFind scopeRef={chat} scrollContextRef={scroll} shortcutEnabled={!sheet} />
+			<div ref={chat} data-testid="chat" data-session-find-root="">Sheet content in the chat</div>
+			{sheet && <CheatSheet chatId="sheet-test" title="Session" onClose={() => setSheet(false)} />}
+		</>;
+	}
+	await f.render(<Scene />);
+	const finder = () => document.querySelector<HTMLElement>('[data-testid="cheat-sheet-find"]');
+	const chatFinder = () => document.querySelector<HTMLElement>('[data-testid="session-find"]');
+	const button = document.querySelector<HTMLButtonElement>('button[aria-label="Find in cheat sheet"]')!;
+	assert.equal(button.disabled, false);
+	await act(async () => { button.focus(); button.click(); });
+	assert.equal(document.activeElement, finder()?.querySelector("input"));
+	assert.equal(chatFinder(), null);
+
+	await f.key(document.activeElement as HTMLElement, "Escape");
+	assert.equal(finder(), null);
+	assert.equal(document.activeElement, button);
+	assert.ok(get("cheat-sheet-popup"));
+
+	await act(async () => { get("cheat-sheet-edit").click(); });
+	const editor = get("cheat-sheet-editor") as HTMLTextAreaElement;
+	const changed = "Edited **sheet** content while searching.\n\n```text\nsheet content\n```";
+	await act(async () => {
+		editor.focus();
+		Object.getOwnPropertyDescriptor(f.dom.window.HTMLTextAreaElement.prototype, "value")!.set!.call(editor, changed);
+		editor.dispatchEvent(new f.dom.window.Event("input", { bubbles: true }));
+	});
+	const findKey = () => f.key(document.activeElement as HTMLElement, "f", { code: "KeyF", ctrlKey: true });
+	assert.equal((await findKey()).defaultPrevented, true);
+	assert.ok(finder());
+	assert.equal(chatFinder(), null);
+	assert.equal(get("cheat-sheet-editor"), null);
+	assert.match(get("cheat-sheet-view").textContent ?? "", /Edited sheet content while searching\./);
+	assert.equal(document.activeElement, finder()?.querySelector("input"));
+
+	const chatHighlights = new Set<Range>();
+	highlights.set("lh-session-find", chatHighlights);
+	const scroller = document.querySelector<HTMLElement>("[data-cheat-sheet-scroll]")!;
+	const rect = () => ({ top: 16 });
+	let jumps = 0;
+	stub(scroller, "scrollTop", 0);
+	stub(scroller, "scrollTo", () => { jumps++; });
+	stub(scroller, "getBoundingClientRect", rect);
+	stub(document, "createRange", () => ({
+		setStart(node: Node, offset: number) { Object.assign(this, { startContainer: node, startOffset: offset }); },
+		setEnd(node: Node, offset: number) { Object.assign(this, { endContainer: node, endOffset: offset }); },
+		getBoundingClientRect: rect,
+	}));
+	const field = finder()!.querySelector("input")!;
+	const type = async (query: string) => {
+		// Linkedom omits the native implicit input type, and React resets it on update.
+		field.type = "text";
+		await act(async () => { field.focus(); });
+		Object.getOwnPropertyDescriptor(f.dom.window.HTMLInputElement.prototype, "value")!.set!.call(field, query);
+		await f.key(field, "a"); // React's input-event fallback for this fixture observes keydown.
+	};
+	const count = () => get("cheat-sheet-find-count").textContent;
+	await type("sheet content");
+	for (let i = 0; i < 30 && count() !== "1/2"; i++) await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+	assert.equal(count(), "1/2", "the formatted paragraph and code match, but the chat does not");
+	assert.equal(jumps, 1);
+	assert.equal(highlights.get("lh-cheat-sheet-find")?.size, 2);
+	const firstMatch = [...highlights.get("lh-cheat-sheet-find-active")!][0];
+	await f.key(field, "Enter", { shiftKey: true });
+	assert.equal(count(), "2/2");
+	assert.notEqual([...highlights.get("lh-cheat-sheet-find-active")!][0], firstMatch);
+	await f.key(field, "Enter");
+	assert.equal(count(), "1/2");
+	await type("");
+	assert.equal(count(), "");
+	assert.equal(highlights.has("lh-cheat-sheet-find"), false);
+	assert.equal(highlights.has("lh-cheat-sheet-find-active"), false);
+	assert.equal(highlights.get("lh-session-find"), chatHighlights);
+
+	await f.key(get("chat"), "Escape");
+	assert.equal(finder(), null);
+	assert.ok(get("cheat-sheet-popup"));
+	await f.key(get("chat"), "Escape");
+	assert.equal(get("cheat-sheet-popup"), null);
+	assert.deepEqual(saved, [changed]);
+	get("chat").focus();
+	assert.equal((await findKey()).defaultPrevented, true);
+	assert.ok(chatFinder());
+});
 
 it("one Escape closes only the cheat sheet's original owner and cannot reach abort fallback until the next event", async () => {
 	const f = fixture(); let aborts = 0;
