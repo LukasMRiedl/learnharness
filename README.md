@@ -1,6 +1,6 @@
 # LearnHarness: Windows and Antigravity customizations
 
-This repository is a direct GitHub fork of [the original LearnHarness](https://github.com/amosblomqvist/learnharness), maintained by **LukasMRiedl**. The maintained branch is based on original `main`, including version **0.8.0** and subsequent fixes through `58553c6a`. It adds the existing Windows launcher, Antigravity integration, cheat sheets, session UI improvements, and slash commands.
+This repository is a direct GitHub fork of [the original LearnHarness](https://github.com/amosblomqvist/learnharness), and is maintained by **LukasMRiedl**. The maintained branch is based on original `main`, including version **0.8.0** and subsequent fixes through `58553c6a`. It adds the existing Windows launcher, Antigravity integration, cheat sheets, session UI improvements, and slash commands.
 
 **[Differences from the original](docs/fork-differences.md)** · **[Changes and maintenance](docs/local-fork-changes.md)** · **[Windows launcher](tools/windows-launcher/README.md)** · **[Fork issues](https://github.com/LukasMRiedl/learnharness/issues)**
 
