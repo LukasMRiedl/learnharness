@@ -5,7 +5,7 @@
 - [Differences from the original](fork-differences.md) — maintained comparison of this fork's features, behavior, limitations, and distribution with original main.
 - [Getting started](getting-started.md) — connections, models, sessions, dictation, files, and notes imports.
 - [Keyboard shortcuts](keyboard.md) — defaults, rebinding, and navigation.
-- [Device Sync](device-sync.md) — share progress across devices through a cloud folder, one of your computers, or an SSH endpoint; sync passwords.
+- [Git backup and retired Device Sync](device-sync.md) — optional community-plugin backup and synchronization, migration context, and limitations of the removed built-in sync service.
 - [Claude Code](claude-code.md) — use an installed CLI and troubleshoot its connection.
 - [Antigravity](antigravity.md) — install or detect the ACP runtime, sign in with Google, and troubleshoot.
 - [Custom and local models](custom-providers.md) — configure an OpenAI-compatible endpoint.

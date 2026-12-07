@@ -4,6 +4,8 @@
 
 The maintained branch `custom/original-main-v0.8` is based directly on the original project's `main` at `58553c6a980ac0f396524c7ae462cf497d0dbd29`, including v0.8.0. Existing additions were ported from the previous customized branch at `110fa925`; that branch remains available as historical source. Updates now follow the original project. LukasMRiedl maintains this derivative; AGPL-3.0-only and the credits for retained contributions below remain unchanged.
 
+GitHub's direct fork parent and fork-network source were verified on 2026-12-07 as `amosblomqvist/learnharness`, matching the maintained branch's original-project basis. This metadata change does not alter the historical provenance or attribution of contributions retained from Joao's branch.
+
 ## Additional local changes published by LukasMRiedl
 
 On 2026-11-28, [LukasMRiedl](https://github.com/LukasMRiedl) published the existing local Windows and Antigravity changes on top of JoaoLuz-pixel's v0.7.4 (`e7ff76282e219808aa77452dd1433668a41cd618`). The Antigravity provider is based on [PR #761 by Ignacio Ledesma](https://github.com/amosblomqvist/learnharness/pull/761), head `40278d7c6f709beac6ede83f5f545de93181e2b4`. Credit for that implementation remains with its author.

@@ -6,6 +6,10 @@ Since 2026-12-06, `custom/original-main-v0.8` starts directly at original `main`
 
 Preserved additions include Antigravity ACP and Windows sign-in, model context limits and compaction, the Windows desktop launcher, cheat sheets and exports, attachment/draft persistence, session reading/plan/thinking improvements, and slash commands. Upstream's plugin catalog, Pi 1.7.0, Pele/Temml rendering, image-safe compaction, probe recovery, and editor/Windows fixes remain in place. The update feed now points to `LukasMRiedl/learnharness`, not Joao's releases.
 
+## GitHub fork-parent verification (2026-12-07)
+
+The [GitHub repository metadata](https://api.github.com/repos/LukasMRiedl/learnharness) now lists `amosblomqvist/learnharness` as both the direct `parent` and the fork-network `source` of `LukasMRiedl/learnharness`. The default branch remains `custom/original-main-v0.8`. This matches the codebase migration recorded above; the local `upstream` remote already points to the original project. Historical Joao-based branch records and contributor credits remain valid.
+
 ## Validation of this port (2026-12-06)
 
 - Production build, root TypeScript check, and ESLint pass using the installed Node 26.13.1 runtime.

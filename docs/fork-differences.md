@@ -4,20 +4,30 @@ This is the maintained feature comparison between [LukasMRiedl/learnharness](htt
 
 ## Comparison baseline
 
-Reviewed on **December 6, 2026**, against freshly fetched repository refs:
+Reviewed on **December 7, 2026**, against freshly fetched repository refs:
 
 | Repository | Compared revision |
 | --- | --- |
-| Original `main` | [`58553c6a980ac0f396524c7ae462cf497d0dbd29`](https://github.com/amosblomqvist/learnharness/commit/58553c6a980ac0f396524c7ae462cf497d0dbd29) |
+| Original `main` | [`e672f28e45edfc7b45b17af39bf4b4806bb9f4ba`](https://github.com/amosblomqvist/learnharness/commit/e672f28e45edfc7b45b17af39bf4b4806bb9f4ba) |
 | Fork `custom/original-main-v0.8` | [`bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5`](https://github.com/LukasMRiedl/learnharness/commit/bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5) |
 
 Both revisions use version **0.8.0**. Original v0.8 features already included in both revisions are not counted as fork additions. The application revision above is pinned separately from subsequent documentation-only commits to avoid a self-referencing revision number.
 
-The audited baseline changes **276 files**, with **29,002 additions and 1,716 deletions**, including tests and documentation. These are snapshot statistics, not a live counter. [View the complete baseline diff](https://github.com/LukasMRiedl/learnharness/compare/58553c6a980ac0f396524c7ae462cf497d0dbd29...bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5).
+The compared trees differ in **343 files**, with **29,907 additions and 12,459 deletions** when moving from original main to the fork, including tests and documentation. These snapshot statistics include both fork additions and upstream changes absent from the fork; they are not a count of fork-only features. The two-dot comparison below compares the pinned trees rather than their shared merge base. [View the complete baseline diff](https://github.com/LukasMRiedl/learnharness/compare/e672f28e45edfc7b45b17af39bf4b4806bb9f4ba..bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5).
 
 This inventory was checked against source code. It does not claim that every integration was exercised live during the review. Build and port validation are recorded separately in [Changes and maintenance](local-fork-changes.md).
 
 For a functional comparison with the original v0.8 release, including capabilities already available through different workflows, see [Original v0.8 overlap audit](v0.8-overlap-audit.md). An entry below can be an extension or a behavior change; it does not necessarily mean that the entire capability is absent upstream.
+
+## Upstream changes not yet included
+
+The fork still incorporates original main through `58553c6a`; the newer original revision above has not been merged into the pinned fork application revision. Both report 0.8.0, but that does not make their upstream functionality identical:
+
+- **Dictation:** original main adds managed local Parakeet transcription on the LearnHarness server, OpenAI, Groq, and a custom OpenAI-compatible transcription server alongside Deepgram. The fork retains Deepgram streaming dictation. See [upstream dictation options](https://github.com/amosblomqvist/learnharness/blob/e672f28e45edfc7b45b17af39bf4b4806bb9f4ba/docs/getting-started.md#dictation).
+- **Practice images:** original main now exposes `show_image` to Practice sessions when image-snapshot storage is available, without Teaching's annotation guidance. The fork has not included that extension; its existing Teaching image tool and plugin-name reservation remain. See [the upstream change](https://github.com/amosblomqvist/learnharness/commit/590dfb24).
+- **Scanned PDFs:** original main wires and packages PDF.js WASM image decoders. The fork lacks this fix, so affected scanned pages can render blank. See [the upstream fix](https://github.com/amosblomqvist/learnharness/commit/bc24ff5f).
+
+Other changes not yet included address the caret after unfocused dictation, malformed-input retries in Claude Code, Pi 1.7 model-catalog compatibility, duplicate preparing-question text, literal underscore gaps in streamed Markdown, and production dependency lockfile advisories. See [the upstream changes since the fork's base](https://github.com/amosblomqvist/learnharness/compare/58553c6a980ac0f396524c7ae462cf497d0dbd29...e672f28e45edfc7b45b17af39bf4b4806bb9f4ba). This documentation review does not integrate those application changes or certify the fork's dependencies as free of advisories.
 
 ## 1. Antigravity connection
 
@@ -172,7 +182,7 @@ Archive entries use paths such as `archive.zip!/folder/document.docx` without ex
 
 The custom Device Sync subsystem was removed on December 6, 2026. Backup and synchronization can instead use the existing [LearnHarness Git community plugin](https://github.com/heohlee/learnharness-git), installed through the original v0.8 catalog. This is an optional third-party plugin available to upstream users too, not a fork-only synchronization implementation.
 
-The local installation has catalog version 0.1.2 enabled. No learning-data Git repository, remote, schedule or automatic push was configured because synchronization has not yet been used. Installing this fork's source or binary does not automatically install the plugin or publish learning data.
+The December 6 local setup recorded catalog version 0.1.2 enabled, with no learning-data Git repository, remote, schedule or automatic push configured. This is a historical setup record, not a check of the current running installation. Installing this fork's source or binary does not automatically install the plugin or publish learning data.
 
 ## 13. Retired sync hosting and encryption
 
@@ -199,13 +209,15 @@ Existing plugin packages and their saved data are not removed or relabelled as c
 Upstream already supervises its desktop backend, checks readiness, publishes platform releases, updates from GitHub Releases, excludes sensitive build inputs, and has a product/download website. The differences below concern the separate switcher, extra target, fork destinations, and fork-specific release policies.
 
 - Separate Windows switch-launcher sources select Original or Fork, share learning data, and maintain separate runtime profiles. They check existing processes, port ownership, and HTTP readiness before opening Electron, then supervise backend shutdown.
-- Add native **Windows ARM64** builds alongside the existing platform targets and merge x64/ARM64 Windows update feeds.
+- The release workflow targets native **Windows ARM64** alongside the existing platform targets and merges x64/ARM64 Windows update feeds in a draft release.
 - Point the fork's updater and release-note links at **LukasMRiedl/learnharness**.
 - Build fork macOS releases unsigned and unnotarized, while keeping the original repository's signing requirements.
 - Add a GitHub Pages download site, attribution notices, and guides for the additional integrations and maintenance paths.
 - Exclude private profiles and device data from build output.
-- Add 14 direct runtime dependencies and one type dependency, chiefly for document processing, exports, and archives. The SSH runtime and type dependencies were removed with Device Sync.
+- Include 14 fork-only direct runtime dependencies and one type dependency, chiefly for document processing, exports, and archives. Original main separately adds `sherpa-onnx-node` for local dictation, so the net manifest difference is 13 runtime dependencies. The SSH runtime and type dependencies were removed with Device Sync.
 - Add or update regression tests for these features. Their presence does not imply a newly completed all-green test run.
+
+As of this review, the fork has no published GitHub releases or installers. Workflow targets, draft-release support, and locally prepared application builds do not imply that a downloadable fork release exists; original-project downloads do not contain the fork additions.
 
 ## Keeping this comparison current
 
