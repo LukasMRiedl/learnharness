@@ -4,16 +4,16 @@ This is the maintained feature comparison between [LukasMRiedl/learnharness](htt
 
 ## Comparison baseline
 
-Reviewed on **December 7, 2026**, against freshly fetched repository refs:
+Reviewed on **December 9, 2026**, against freshly fetched repository refs:
 
 | Repository | Compared revision |
 | --- | --- |
-| Original `main` | [`e672f28e45edfc7b45b17af39bf4b4806bb9f4ba`](https://github.com/amosblomqvist/learnharness/commit/e672f28e45edfc7b45b17af39bf4b4806bb9f4ba) |
+| Original `main` | [`f3622a8241afacf7a270d37b13dc5752647fc15c`](https://github.com/amosblomqvist/learnharness/commit/f3622a8241afacf7a270d37b13dc5752647fc15c) |
 | Fork `custom/original-main-v0.8` | [`bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5`](https://github.com/LukasMRiedl/learnharness/commit/bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5) |
 
-Both revisions use version **0.8.0**. Original v0.8 features already included in both revisions are not counted as fork additions. The application revision above is pinned separately from subsequent documentation-only commits to avoid a self-referencing revision number.
+Both revisions use version **0.8.0**. Original v0.8 features already included in both revisions are not counted as fork additions. The application revision above is pinned separately from subsequent documentation-only commits to avoid a self-referencing revision number. Unpushed local edits and changes on separate PR branches are outside this published-branch comparison.
 
-The compared trees differ in **343 files**, with **29,907 additions and 12,459 deletions** when moving from original main to the fork, including tests and documentation. These snapshot statistics include both fork additions and upstream changes absent from the fork; they are not a count of fork-only features. The two-dot comparison below compares the pinned trees rather than their shared merge base. [View the complete baseline diff](https://github.com/LukasMRiedl/learnharness/compare/e672f28e45edfc7b45b17af39bf4b4806bb9f4ba..bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5).
+The compared trees differ in **374 files**, with **30,061 additions and 14,110 deletions** when moving from original main to the fork, including tests and documentation. These snapshot statistics include both fork additions and upstream changes absent from the fork; they are not a count of fork-only features. The two-dot comparison below compares the pinned trees rather than their shared merge base. [View the complete baseline diff](https://github.com/LukasMRiedl/learnharness/compare/f3622a8241afacf7a270d37b13dc5752647fc15c..bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5).
 
 This inventory was checked against source code. It does not claim that every integration was exercised live during the review. Build and port validation are recorded separately in [Changes and maintenance](local-fork-changes.md).
 
@@ -23,11 +23,15 @@ For a functional comparison with the original v0.8 release, including capabiliti
 
 The fork still incorporates original main through `58553c6a`; the newer original revision above has not been merged into the pinned fork application revision. Both report 0.8.0, but that does not make their upstream functionality identical:
 
-- **Dictation:** original main adds managed local Parakeet transcription on the LearnHarness server, OpenAI, Groq, and a custom OpenAI-compatible transcription server alongside Deepgram. The fork retains Deepgram streaming dictation. See [upstream dictation options](https://github.com/amosblomqvist/learnharness/blob/e672f28e45edfc7b45b17af39bf4b4806bb9f4ba/docs/getting-started.md#dictation).
+- **Dictation:** original main adds managed local Parakeet transcription on the LearnHarness server, OpenAI, Groq, and a custom OpenAI-compatible transcription server alongside Deepgram. The fork retains Deepgram streaming dictation. See [upstream dictation options](https://github.com/amosblomqvist/learnharness/blob/f3622a8241afacf7a270d37b13dc5752647fc15c/docs/getting-started.md#dictation).
 - **Practice images:** original main now exposes `show_image` to Practice sessions when image-snapshot storage is available, without Teaching's annotation guidance. The fork has not included that extension; its existing Teaching image tool and plugin-name reservation remain. See [the upstream change](https://github.com/amosblomqvist/learnharness/commit/590dfb24).
 - **Scanned PDFs:** original main wires and packages PDF.js WASM image decoders. The fork lacks this fix, so affected scanned pages can render blank. See [the upstream fix](https://github.com/amosblomqvist/learnharness/commit/bc24ff5f).
+- **Session exports:** original main now includes recorded learner thinking, answers, confidence, revealed solutions, and timestamps in Markdown exports. The fork retains its earlier session export projection; cheat-sheet exports remain a separate feature. See [the upstream export change](https://github.com/amosblomqvist/learnharness/commit/0501a6b5).
+- **Claude Code discovery:** original main tries executable candidates until one meets the minimum version, including additional Windows installation locations. The fork still selects the first executable before checking its version. See [the upstream discovery fix](https://github.com/amosblomqvist/learnharness/commit/6d1e53fd).
+- **Graph and background recovery:** original main preserves saved positions for surviving chains when deleting session sources and avoids waking unopened chats or repeatedly retrying failed probe handoffs during activity polling. These fixes are not in the pinned fork revision. See [graph deletion](https://github.com/amosblomqvist/learnharness/commit/29b3b178) and [probe handoff recovery](https://github.com/amosblomqvist/learnharness/commit/f86b8957).
+- **Browser access over plain HTTP:** original main generates browser IDs without relying on `crypto.randomUUID`, which is unavailable outside secure contexts such as HTTPS and localhost. The fork has not included this fix for access from another device over plain HTTP. See [the upstream browser-ID change](https://github.com/amosblomqvist/learnharness/commit/f3622a82).
 
-Other changes not yet included address the caret after unfocused dictation, malformed-input retries in Claude Code, Pi 1.7 model-catalog compatibility, duplicate preparing-question text, literal underscore gaps in streamed Markdown, and production dependency lockfile advisories. See [the upstream changes since the fork's base](https://github.com/amosblomqvist/learnharness/compare/58553c6a980ac0f396524c7ae462cf497d0dbd29...e672f28e45edfc7b45b17af39bf4b4806bb9f4ba). This documentation review does not integrate those application changes or certify the fork's dependencies as free of advisories.
+Other changes not yet included address the caret after unfocused dictation, malformed-input retries in Claude Code, Pi 1.7 model-catalog compatibility, duplicate preparing-question text, literal underscore gaps in streamed Markdown, production dependency lockfile advisories, TikZ blue-highlight contrast in dark mode, and shared community-package verification for website maintenance. See [the upstream changes since the fork's base](https://github.com/amosblomqvist/learnharness/compare/58553c6a980ac0f396524c7ae462cf497d0dbd29...f3622a8241afacf7a270d37b13dc5752647fc15c). This documentation review does not integrate those application changes or certify the fork's dependencies as free of advisories.
 
 ## 1. Antigravity connection
 
@@ -137,9 +141,11 @@ Opening a waiting question with Enter also moves focus directly into the native 
 - Titles and sidebar entries can wrap onto two lines.
 - The active session is more clearly marked, and Home remains accessible independently of the sidebar.
 - On smaller windows, the sidebar opens as an overlay.
-- A smaller fade zone appears above the dock, and statistics popovers are positioned outside clipping containers.
+- A smaller fade zone appears above the dock.
 - Answer `+` and side-question `?` actions share existing lines when space permits instead of creating unnecessary empty rows.
 - The Settings dialog is slightly wider.
+
+Both current upstream and the fork position session-statistics popovers outside clipping containers. That is no longer a fork-only improvement; their portal placement and viewport-sizing implementations still differ.
 
 ## 9. Thinking, plan, side conversations, and graph
 
@@ -199,7 +205,7 @@ Existing plugin packages and their saved data are not removed or relabelled as c
 
 - Extend empty-response handling to reasoning-only responses without visible text or tool calls, with controlled recovery on supported provider paths and clearer errors.
 - Add diagnostic categories, dispatch information, and available HTTP status to subscription errors.
-- Instruct newly generated interactive demos to use **dark mode throughout**, independently of the app/system theme.
+- Instruct newly generated interactive demos to use **dark mode throughout**, independently of the app/system theme. Current upstream instead asks demos to follow the embedding lesson's light or dark color scheme and update when it changes; dark-mode support itself is therefore shared.
 - Validate malformed chat/job data more carefully and refresh session data when applying artifact UI updates.
 - Reserve the already existing `show_image` tool name against plugin-name collisions.
 - Share the existing atomic writer across subsystems and allow binary input. Atomic writing itself is not a new fork feature.
