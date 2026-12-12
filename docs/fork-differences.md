@@ -4,16 +4,16 @@ This is the maintained feature comparison between [LukasMRiedl/learnharness](htt
 
 ## Comparison baseline
 
-Reviewed on **December 11, 2026**, against freshly fetched repository refs:
+Reviewed on **December 12, 2026**, against freshly fetched repository refs:
 
 | Repository | Compared revision |
 | --- | --- |
-| Original `main` | [`bcc01b08b0806572a686f809724db565ae9202fe`](https://github.com/amosblomqvist/learnharness/commit/bcc01b08b0806572a686f809724db565ae9202fe) |
+| Original `main` | [`66e45f15e342dcf8c08c3d31f35262c8e830970d`](https://github.com/amosblomqvist/learnharness/commit/66e45f15e342dcf8c08c3d31f35262c8e830970d) |
 | Fork `custom/original-main-v0.8` | [`bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5`](https://github.com/LukasMRiedl/learnharness/commit/bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5) |
 
 Both revisions use version **0.8.0**. Original v0.8 features already included in both revisions are not counted as fork additions. The application revision above is pinned separately from subsequent documentation-only commits to avoid a self-referencing revision number. Unpushed local edits and changes on separate PR branches are outside this published-branch comparison.
 
-The compared trees differ in **422 files**, with **30,427 additions and 17,982 deletions** when moving from original main to the fork, including tests and documentation. These snapshot statistics include both fork additions and upstream changes absent from the fork; they are not a count of fork-only features. The two-dot comparison below compares the pinned trees rather than their shared merge base. [View the complete baseline diff](https://github.com/LukasMRiedl/learnharness/compare/bcc01b08b0806572a686f809724db565ae9202fe..bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5).
+The compared trees differ in **439 files**, with **30,544 additions and 19,496 deletions** when moving from original main to the fork, including tests and documentation. These snapshot statistics include both fork additions and upstream changes absent from the fork; they are not a count of fork-only features. The two-dot comparison below compares the pinned trees rather than their shared merge base. [View the complete baseline diff](https://github.com/LukasMRiedl/learnharness/compare/66e45f15e342dcf8c08c3d31f35262c8e830970d..bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5).
 
 This inventory was checked against source code. It does not claim that every integration was exercised live during the review. Build and port validation are recorded separately in [Changes and maintenance](local-fork-changes.md).
 
@@ -23,7 +23,7 @@ For a functional comparison with the original v0.8 release, including capabiliti
 
 The fork still incorporates original main through `58553c6a`; the newer original revision above has not been merged into the pinned fork application revision. Both report 0.8.0, but that does not make their upstream functionality identical:
 
-- **Dictation:** original main adds managed local Parakeet transcription on the LearnHarness server, OpenAI, Groq, and a custom OpenAI-compatible transcription server alongside Deepgram. The fork retains Deepgram streaming dictation. See [upstream dictation options](https://github.com/amosblomqvist/learnharness/blob/bcc01b08b0806572a686f809724db565ae9202fe/docs/getting-started.md#dictation).
+- **Dictation:** original main adds managed local Parakeet transcription on the LearnHarness server, OpenAI, Groq, and a custom OpenAI-compatible transcription server alongside Deepgram. The fork retains Deepgram streaming dictation. See [upstream dictation options](https://github.com/amosblomqvist/learnharness/blob/66e45f15e342dcf8c08c3d31f35262c8e830970d/docs/getting-started.md#dictation).
 - **Practice images:** original main now exposes `show_image` to Practice sessions when image-snapshot storage is available, without Teaching's annotation guidance. The fork has not included that extension; its existing Teaching image tool and plugin-name reservation remain. See [the upstream change](https://github.com/amosblomqvist/learnharness/commit/590dfb24).
 - **Scanned PDFs:** original main wires and packages PDF.js WASM image decoders. The fork lacks this fix, so affected scanned pages can render blank. See [the upstream fix](https://github.com/amosblomqvist/learnharness/commit/bc24ff5f).
 - **Session exports:** original main now includes recorded learner thinking, answers, confidence, revealed solutions, and timestamps in Markdown exports. The fork retains its earlier session export projection; cheat-sheet exports remain a separate feature. See [the upstream export change](https://github.com/amosblomqvist/learnharness/commit/0501a6b5).
@@ -36,7 +36,11 @@ The fork still incorporates original main through `58553c6a`; the newer original
 - **Question shortcuts:** original main lets learners select or toggle visible answer rows with `1`–`9` and submit them separately with Enter. The fork's keyboard settings extend device-local persistence. See [the answer shortcuts](https://github.com/amosblomqvist/learnharness/commit/a78c5483).
 - **Graph and dictation refinements:** original main preserves saved graph positions while physics settings load, hides the empty-graph prompt while loading, and adds a Deepgram connection fix for slow IPv4 networks with an unusable IPv6 route. See [graph layout](https://github.com/amosblomqvist/learnharness/commit/8a42a2f4), [graph loading](https://github.com/amosblomqvist/learnharness/commit/e6798e1f), and [Deepgram connectivity](https://github.com/amosblomqvist/learnharness/commit/09eb3937).
 
-Other changes not yet included address the caret after unfocused dictation, malformed-input retries in Claude Code, Pi 1.7 model-catalog compatibility, duplicate preparing-question text, literal underscore gaps in streamed Markdown, production dependency lockfile advisories, TikZ blue-highlight contrast in dark mode, and shared community-package verification for website maintenance. See [the upstream changes since the fork's base](https://github.com/amosblomqvist/learnharness/compare/58553c6a980ac0f396524c7ae462cf497d0dbd29...bcc01b08b0806572a686f809724db565ae9202fe). This documentation review does not integrate those application changes or certify the fork's dependencies as free of advisories.
+- **Spelling:** original main preserves spelling underlines when the composer updates and offers spelling suggestions in desktop text-field context menus. See [composer spelling](https://github.com/amosblomqvist/learnharness/commit/501817e8) and [desktop spelling suggestions](https://github.com/amosblomqvist/learnharness/commit/66e45f15).
+- **Model menus and accessibility:** original main offers a pi.dev catalog refresh when a model search has no results, removes explanatory notes below the model and thinking menus, and adds accessible names to the scroll-to-bottom and coverage buttons. See [catalog refresh](https://github.com/amosblomqvist/learnharness/commit/3e8b6fa8), [menu notes](https://github.com/amosblomqvist/learnharness/commit/3f0b151d), and [button labels](https://github.com/amosblomqvist/learnharness/commit/d27dbd5d).
+- **Desktop packaging:** original main excludes headless process spawning and PDF reads from Turbopack tracing and validates the relevant files in the packaged server. See [the packaging fix](https://github.com/amosblomqvist/learnharness/commit/b3af51ea).
+
+Other changes not yet included address the caret after unfocused dictation, malformed-input retries in Claude Code, Pi 1.7 model-catalog compatibility, duplicate preparing-question text, literal underscore gaps in streamed Markdown, production dependency lockfile advisories, TikZ blue-highlight contrast in dark mode, and shared community-package verification for website maintenance. See [the upstream changes since the fork's base](https://github.com/amosblomqvist/learnharness/compare/58553c6a980ac0f396524c7ae462cf497d0dbd29...66e45f15e342dcf8c08c3d31f35262c8e830970d). This documentation review does not integrate those application changes or certify the fork's dependencies as free of advisories.
 
 ## 1. Antigravity connection
 
@@ -107,9 +111,9 @@ DOCX exports preserve common document structure, but mathematical expressions re
 
 ## 5. Images and file input
 
-Direct image input is extended to the chat composer, new-session input, queued steering messages, “Thinking while reading,” supported “Your thinking” fields, and native free-text answers.
+Both branches support clipboard images in the in-session composer and native question and Practice editors, with removable previews. Original main requires an image-capable model and keeps staged images in memory. Its clipboard support excludes opening prompts, side questions, reading-thinking fields, and plugin editors. See [the upstream clipboard change](https://github.com/amosblomqvist/learnharness/commit/39c16180).
 
-Original v0.8 already transports images through these submission channels and lets the Drawing Pad plugin submit drawings as images. The fork adds direct arbitrary-image paste/drop, previews, and draft handling to the corresponding core input surfaces; it does not introduce image support or those transport channels from scratch.
+The fork also handles clipboard images in new-session prompts and “Thinking while reading,” adds direct image drops to supported in-session editors, and saves main composer drafts with their staged images. Drawing Pad image submissions are available in both branches.
 
 - Preview and remove staged images; open submitted images in the image viewer.
 - Accept PNG, JPEG, WebP, and GIF up to 25 MiB per file, checked by file signature. SVG is excluded.
@@ -117,7 +121,7 @@ Original v0.8 already transports images through these submission channels and le
 - Route drops to the intended reading, thinking, or answer field without also adding them to the surrounding composer.
 - Improve pasted desktop file paths, including Linux clipboard formats and UNC paths.
 
-The paperclip still inserts **local file paths**, including paths to images; it does not create embedded image attachments. Embedded images come from paste or supported drop targets. Start-page drops remain path-based, while pasted images can start a session. Native free-text answers may contain images but still require nonempty answer text. The main composer and supported start, pause, and Practice flows allow image-only submissions.
+The paperclip still inserts **local file paths**, including paths to images; it does not create embedded image attachments. Embedded images come from paste or supported drop targets. Start-page drops remain path-based, while pasted images can start a session. The fork requires nonempty text for native free-text answers. Original main also accepts an image-only answer in that editor. The main composer and supported start, pause, and Practice flows allow image-only submissions.
 
 ## 6. Persistent drafts and keyboard settings
 
