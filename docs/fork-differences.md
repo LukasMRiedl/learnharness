@@ -4,16 +4,16 @@ This is the maintained feature comparison between [LukasMRiedl/learnharness](htt
 
 ## Comparison baseline
 
-Reviewed on **December 12, 2026**, against freshly fetched repository refs:
+Reviewed on **December 13, 2026**, against freshly fetched repository refs:
 
 | Repository | Compared revision |
 | --- | --- |
-| Original `main` | [`66e45f15e342dcf8c08c3d31f35262c8e830970d`](https://github.com/amosblomqvist/learnharness/commit/66e45f15e342dcf8c08c3d31f35262c8e830970d) |
+| Original `main` | [`7d021174bc0472ec7aad203a86ff05fa7901f5c7`](https://github.com/amosblomqvist/learnharness/commit/7d021174bc0472ec7aad203a86ff05fa7901f5c7) |
 | Fork `custom/original-main-v0.8` | [`bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5`](https://github.com/LukasMRiedl/learnharness/commit/bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5) |
 
 Both revisions use version **0.8.0**. Original v0.8 features already included in both revisions are not counted as fork additions. The application revision above is pinned separately from subsequent documentation-only commits to avoid a self-referencing revision number. Unpushed local edits and changes on separate PR branches are outside this published-branch comparison.
 
-The compared trees differ in **439 files**, with **30,544 additions and 19,496 deletions** when moving from original main to the fork, including tests and documentation. These snapshot statistics include both fork additions and upstream changes absent from the fork; they are not a count of fork-only features. The two-dot comparison below compares the pinned trees rather than their shared merge base. [View the complete baseline diff](https://github.com/LukasMRiedl/learnharness/compare/66e45f15e342dcf8c08c3d31f35262c8e830970d..bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5).
+The compared trees differ in **599 files**, with **32,751 additions and 40,653 deletions** when moving from original main to the fork, including tests and documentation. These snapshot statistics include both fork additions and upstream changes absent from the fork; they are not a count of fork-only features. The two-dot comparison below compares the pinned trees rather than their shared merge base. [View the complete baseline diff](https://github.com/LukasMRiedl/learnharness/compare/7d021174bc0472ec7aad203a86ff05fa7901f5c7..bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5).
 
 This inventory was checked against source code. It does not claim that every integration was exercised live during the review. Build and port validation are recorded separately in [Changes and maintenance](local-fork-changes.md).
 
@@ -23,7 +23,7 @@ For a functional comparison with the original v0.8 release, including capabiliti
 
 The fork still incorporates original main through `58553c6a`; the newer original revision above has not been merged into the pinned fork application revision. Both report 0.8.0, but that does not make their upstream functionality identical:
 
-- **Dictation:** original main adds managed local Parakeet transcription on the LearnHarness server, OpenAI, Groq, and a custom OpenAI-compatible transcription server alongside Deepgram. The fork retains Deepgram streaming dictation. See [upstream dictation options](https://github.com/amosblomqvist/learnharness/blob/66e45f15e342dcf8c08c3d31f35262c8e830970d/docs/getting-started.md#dictation).
+- **Dictation:** original main adds managed local Parakeet transcription on the LearnHarness server, OpenAI, Groq, and a custom OpenAI-compatible transcription server alongside Deepgram. The fork retains Deepgram streaming dictation. See [upstream dictation options](https://github.com/amosblomqvist/learnharness/blob/7d021174bc0472ec7aad203a86ff05fa7901f5c7/docs/getting-started.md#dictation).
 - **Practice images:** original main now exposes `show_image` to Practice sessions when image-snapshot storage is available, without Teaching's annotation guidance. The fork has not included that extension; its existing Teaching image tool and plugin-name reservation remain. See [the upstream change](https://github.com/amosblomqvist/learnharness/commit/590dfb24).
 - **Scanned PDFs:** original main wires and packages PDF.js WASM image decoders. The fork lacks this fix, so affected scanned pages can render blank. See [the upstream fix](https://github.com/amosblomqvist/learnharness/commit/bc24ff5f).
 - **Session exports:** original main now includes recorded learner thinking, answers, confidence, revealed solutions, and timestamps in Markdown exports. The fork retains its earlier session export projection; cheat-sheet exports remain a separate feature. See [the upstream export change](https://github.com/amosblomqvist/learnharness/commit/0501a6b5).
@@ -40,28 +40,26 @@ The fork still incorporates original main through `58553c6a`; the newer original
 - **Model menus and accessibility:** original main offers a pi.dev catalog refresh when a model search has no results, removes explanatory notes below the model and thinking menus, and adds accessible names to the scroll-to-bottom and coverage buttons. See [catalog refresh](https://github.com/amosblomqvist/learnharness/commit/3e8b6fa8), [menu notes](https://github.com/amosblomqvist/learnharness/commit/3f0b151d), and [button labels](https://github.com/amosblomqvist/learnharness/commit/d27dbd5d).
 - **Desktop packaging:** original main excludes headless process spawning and PDF reads from Turbopack tracing and validates the relevant files in the packaged server. See [the packaging fix](https://github.com/amosblomqvist/learnharness/commit/b3af51ea).
 
-Other changes not yet included address the caret after unfocused dictation, malformed-input retries in Claude Code, Pi 1.7 model-catalog compatibility, duplicate preparing-question text, literal underscore gaps in streamed Markdown, production dependency lockfile advisories, TikZ blue-highlight contrast in dark mode, and shared community-package verification for website maintenance. See [the upstream changes since the fork's base](https://github.com/amosblomqvist/learnharness/compare/58553c6a980ac0f396524c7ae462cf497d0dbd29...66e45f15e342dcf8c08c3d31f35262c8e830970d). This documentation review does not integrate those application changes or certify the fork's dependencies as free of advisories.
+- **Plugin surfaces and discovery:** original main adds a shared right panel with richer plugin surfaces, support for wider plugin question editors and result badges, and plugin icons in Settings. Browse can display download counts and sort by popularity. These changes are outside the fork's pinned application revision. See [shared panel and plugin UI](https://github.com/amosblomqvist/learnharness/commit/eaf43bb2), [plugin questions](https://github.com/amosblomqvist/learnharness/commit/93db0df5), [icon declarations](https://github.com/amosblomqvist/learnharness/commit/894310bc), [Settings icons](https://github.com/amosblomqvist/learnharness/commit/f102b239), and [Browse changes](https://github.com/amosblomqvist/learnharness/commit/7d021174).
+- **Session text and provider dependencies:** original main improves wrapping for long inline code and formulas and updates its Pi dependencies to 1.10.0. See [text wrapping](https://github.com/amosblomqvist/learnharness/commit/61f6c512) and [Pi dependency update](https://github.com/amosblomqvist/learnharness/commit/021fa98a).
+
+Other changes not yet included address the caret after unfocused dictation, malformed-input retries in Claude Code, Pi 1.7 model-catalog compatibility, duplicate preparing-question text, literal underscore gaps in streamed Markdown, production dependency lockfile advisories, TikZ blue-highlight contrast in dark mode, and shared community-package verification for website maintenance. See [the upstream changes since the fork's base](https://github.com/amosblomqvist/learnharness/compare/58553c6a980ac0f396524c7ae462cf497d0dbd29...7d021174bc0472ec7aad203a86ff05fa7901f5c7). This documentation review does not integrate those application changes or certify the fork's dependencies as free of advisories.
 
 ## 1. Antigravity connection
 
-The fork adds Antigravity as an optional external model connection for learning conversations and supported model-backed background roles.
+Both branches offer an opt-in Antigravity provider over ACP, discover models and thinking levels, expose LearnHarness tools over local MCP, and resume compatible sessions. Antigravity handles model routing and billing. The implementations differ in setup, credential handling, and how they continue a conversation. See [original main's Antigravity integration](https://github.com/amosblomqvist/learnharness/blob/7d021174bc0472ec7aad203a86ff05fa7901f5c7/docs/antigravity-acp.md) and [the fork's Antigravity guide](antigravity.md).
 
-Upstream already has a Claude Code CLI connection with isolated authentication, an MCP bridge, pending-question continuation, and CLI billing. The new capability here is the Antigravity/Google/ACP integration, not the general idea of using a CLI provider.
+| Area | Original `main` | Pinned fork |
+| --- | --- | --- |
+| Setup and sign-in | Uses the locally installed `agy` CLI (1.5.28 or newer). The CLI owns sign-in, and model discovery is cached in memory. | Can install a verified managed ACP runtime, use an existing compatible CLI, or take an explicit executable path. Settings drives browser sign-in, supports a manual redirect for a remote host, and keeps an isolated profile and a persisted model catalog. |
+| Agent and tool execution | The CLI owns the agent loop. The app executes declared MCP tools and refuses generic Antigravity inference requests. | The host integrates Antigravity with its streaming and tool continuation flow, with model discovery, tool permissions and pending learner input tied to the selected runtime. |
+| Conversation history | Starts a new process per turn and resumes through a verified native reference. Stops if an existing conversation cannot be safely resumed. | Can keep a worker waiting for learner input, resume supported completed sessions from private checkpoints, or rebuild context from stored history when necessary. |
 
-- Enable or disable the provider, sign in with Google, sign out, inspect status, and refresh available models from Settings.
-- Install a managed runtime, detect an existing CLI, or select a custom executable. Installation verifies downloaded archives and the extracted runtime before activation.
-- Sign in through the browser, with a manual redirect-URL option when automatic callback handling is unavailable.
-- Discover models, supported thinking levels, image capabilities, and reported context limits dynamically. Unknown limits remain unknown rather than being presented as verified values.
-- Stream responses and reasoning, and expose LearnHarness tools through an authenticated local MCP bridge.
-- Wait for learner input and continue a compatible ACP session; resume supported completed sessions through private checkpoints.
-- Keep authentication in a separate private profile, recognize supported Windows credential metadata, and clean up stopped processes and temporary tool-bridge profiles.
-- Display **CLI billing**, without inventing API cost estimates.
-
-The bridge permits declared LearnHarness tools for the active session. It does not grant blanket access to Antigravity's native terminal, filesystem, or unrelated MCP tools. Provider availability requires activation, authentication, a discovered model catalog, and an available runtime. See the [Antigravity guide](antigravity.md).
+Original main's implementation landed in [#1336](https://github.com/amosblomqvist/learnharness/pull/1336). Its [source guide](https://github.com/amosblomqvist/learnharness/blob/7d021174bc0472ec7aad203a86ff05fa7901f5c7/docs/antigravity-acp.md#5-references) credits the initial [#1045](https://github.com/amosblomqvist/learnharness/pull/1045) implementation and lists the references for native-session handling.
 
 ## 2. Context limits and compaction
 
-Automatic compaction already exists upstream. The fork changes its default and adds manual and Antigravity-specific handling:
+Automatic compaction exists in both branches. The fork changes its default and adds manual compaction. It also compacts Antigravity history locally, while original main leaves its native tutoring history to the CLI:
 
 The 16,384-token reserve, 150,000-token fallback, safe conversation boundaries, active-turn checks, and recording of compaction usage already exist in v0.8. The fork reuses these protections; saving the marker and usage together changes write consistency, not whether usage is recorded.
 
@@ -146,7 +144,7 @@ Opening a waiting question with Enter also moves focus directly into the native 
 ## 8. Reading layout
 
 - A centered reading column follows a **US Letter 8.5:11 proportion**; the composer and task dock use the same width. The existing `transcriptMaxWidth` setting no longer controls this session column.
-- Header actions move into side margins on wide windows. Right-side controls and plugin actions form a vertical rail aligned to the small plan below, with the same width and left edge. Long plugin labels wrap; the rail scrolls if necessary. Narrow windows retain the compact header layout.
+- The fork uses side margins for header actions on wide windows. Original main now also has a shared right panel, with its own plugin surfaces and layout. Right-side controls and plugin actions form a vertical rail aligned to the small plan below, with the same width and left edge. Long plugin labels wrap; the rail scrolls if necessary. Narrow windows retain the compact header layout.
 - Titles and sidebar entries can wrap onto two lines.
 - The active session is more clearly marked, and Home remains accessible independently of the sidebar.
 - On smaller windows, the sidebar opens as an overlay.
