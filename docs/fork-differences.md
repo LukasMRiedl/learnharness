@@ -4,16 +4,16 @@ This is the maintained feature comparison between [LukasMRiedl/learnharness](htt
 
 ## Comparison baseline
 
-Reviewed on **December 14, 2026**, against freshly fetched repository refs:
+Reviewed on **December 15, 2026**, against freshly fetched repository refs:
 
 | Repository | Compared revision |
 | --- | --- |
-| Original `main` | [`91ebc9ff1aadf5cef6881384fb18c98a513d0a2f`](https://github.com/amosblomqvist/learnharness/commit/91ebc9ff1aadf5cef6881384fb18c98a513d0a2f) |
+| Original `main` | [`8933dbcdf4a951e0fa0adecceb3aaa1f26127011`](https://github.com/amosblomqvist/learnharness/commit/8933dbcdf4a951e0fa0adecceb3aaa1f26127011) |
 | Fork `custom/original-main-v0.8` | [`bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5`](https://github.com/LukasMRiedl/learnharness/commit/bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5) |
 
-Both revisions use version **0.8.0**. Original v0.8 features already included in both revisions are not counted as fork additions. The application revision above is pinned separately from subsequent documentation-only commits to avoid a self-referencing revision number. Unpushed local edits and changes on separate PR branches are outside this published-branch comparison.
+Original `main` declares version **0.9.0** after its [release preparation](https://github.com/amosblomqvist/learnharness/commit/b53a4c5d). The pinned fork declares **0.8.0**. The version in source describes the tree being compared. Original v0.8 features already included in both revisions are not counted as fork additions. The application revision above is pinned separately from subsequent documentation-only commits to avoid a self-referencing revision number. Unpushed local edits and changes on separate PR branches are outside this published-branch comparison.
 
-The compared trees differ in **621 files**, with **33,085 additions and 45,690 deletions** when moving from original main to the fork, including tests and documentation. These snapshot statistics include both fork additions and upstream changes absent from the fork; they are not a count of fork-only features. The two-dot comparison below compares the pinned trees rather than their shared merge base. [View the complete baseline diff](https://github.com/LukasMRiedl/learnharness/compare/91ebc9ff1aadf5cef6881384fb18c98a513d0a2f..bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5).
+The compared trees differ in **703 files**, with **33,431 additions and 57,304 deletions** when moving from original main to the fork, including tests and documentation. These snapshot statistics include both fork additions and upstream changes absent from the fork; they are not a count of fork-only features. The two-dot comparison below compares the pinned trees rather than their shared merge base. [View the complete baseline diff](https://github.com/LukasMRiedl/learnharness/compare/8933dbcdf4a951e0fa0adecceb3aaa1f26127011..bf99b0f4076b9a979e07a9f0d2f881c1b4fcf6c5).
 
 This inventory was checked against source code. It does not claim that every integration was exercised live during the review. Build and port validation are recorded separately in [Changes and maintenance](local-fork-changes.md).
 
@@ -21,9 +21,9 @@ For a functional comparison with the original v0.8 release, including capabiliti
 
 ## Upstream changes not yet included
 
-The fork still incorporates original main through `58553c6a`; the newer original revision above has not been merged into the pinned fork application revision. Both report 0.8.0, but that does not make their upstream functionality identical:
+The fork still incorporates original main through `58553c6a`; the newer original revision above has not been merged into the pinned fork application revision.
 
-- **Dictation:** original main adds managed local Parakeet transcription on the LearnHarness server, OpenAI, Groq, and a custom OpenAI-compatible transcription server alongside Deepgram. The fork retains Deepgram streaming dictation. See [upstream dictation options](https://github.com/amosblomqvist/learnharness/blob/91ebc9ff1aadf5cef6881384fb18c98a513d0a2f/docs/getting-started.md#dictation).
+- **Dictation:** original main adds managed local Parakeet transcription on the LearnHarness server, OpenAI, Groq, and a custom OpenAI-compatible transcription server alongside Deepgram. The fork retains Deepgram streaming dictation. See [upstream dictation options](https://github.com/amosblomqvist/learnharness/blob/8933dbcdf4a951e0fa0adecceb3aaa1f26127011/docs/getting-started.md#dictation).
 - **Practice images:** original main now exposes `show_image` to Practice sessions when image-snapshot storage is available, without Teaching's annotation guidance. The fork has not included that extension; its existing Teaching image tool and plugin-name reservation remain. See [the upstream change](https://github.com/amosblomqvist/learnharness/commit/590dfb24).
 - **Scanned PDFs:** original main wires and packages PDF.js WASM image decoders. The fork lacks this fix, so affected scanned pages can render blank. See [the upstream fix](https://github.com/amosblomqvist/learnharness/commit/bc24ff5f).
 - **Session exports:** original main now includes recorded learner thinking, answers, confidence, revealed solutions, and timestamps in Markdown exports. The fork retains its earlier session export projection; cheat-sheet exports remain a separate feature. See [the upstream export change](https://github.com/amosblomqvist/learnharness/commit/0501a6b5).
@@ -45,11 +45,14 @@ The fork still incorporates original main through `58553c6a`; the newer original
 
 - **Panel and menu refinements:** original main extends the full Plan canvas and expanded diagrams and images to the edges of their surfaces, uses app menus for host dropdowns, and refines Browse icon placement and download-count formatting. See [Plan canvas](https://github.com/amosblomqvist/learnharness/commit/d233734b), [expanded media](https://github.com/amosblomqvist/learnharness/commit/946f7ddc), [dropdowns](https://github.com/amosblomqvist/learnharness/commit/2b48cd99), and [Browse icons](https://github.com/amosblomqvist/learnharness/commit/60cb10ca).
 
-Other changes not yet included address the caret after unfocused dictation, malformed-input retries in Claude Code, Pi 1.7 model-catalog compatibility, duplicate preparing-question text, literal underscore gaps in streamed Markdown, production dependency lockfile advisories, TikZ blue-highlight contrast in dark mode, and shared community-package verification for website maintenance. See [the upstream changes since the fork's base](https://github.com/amosblomqvist/learnharness/compare/58553c6a980ac0f396524c7ae462cf497d0dbd29...91ebc9ff1aadf5cef6881384fb18c98a513d0a2f). This documentation review does not integrate those application changes or certify the fork's dependencies as free of advisories.
+- **Saved-session evidence and Plan navigation:** original main exposes saved-session evidence to its main learning agents, adds `grep_sessions`, and links live Plan nodes to their source teaching. The fork's learner-facing transcript search and source links are separate. See [learning-agent evidence](https://github.com/amosblomqvist/learnharness/commit/532e7d2a), [saved-session search](https://github.com/amosblomqvist/learnharness/commit/49deacd5), and [Plan navigation](https://github.com/amosblomqvist/learnharness/commit/8668cab7).
+- **Markdown and editor behavior:** original main adds Markdown copy for full blocks and selections containing tables, diagrams or plugin blocks, and lets plugins use the app's code highlighter. It also adjusts scroll behavior on sends and answer submission and lets plugin editors claim Tab. See [block copy](https://github.com/amosblomqvist/learnharness/commit/7dd80c93), [selection copy](https://github.com/amosblomqvist/learnharness/commit/8792ebfd), [syntax highlighting](https://github.com/amosblomqvist/learnharness/commit/e4d20b56), [scroll behavior](https://github.com/amosblomqvist/learnharness/commit/c2a36422), and [Tab behavior](https://github.com/amosblomqvist/learnharness/commit/100a3d93).
+
+Other changes not yet included address the caret after unfocused dictation, malformed-input retries in Claude Code, Pi 1.7 model-catalog compatibility, duplicate preparing-question text, literal underscore gaps in streamed Markdown, production dependency lockfile advisories, TikZ blue-highlight contrast in dark mode, and shared community-package verification for website maintenance. See [the upstream changes since the fork's base](https://github.com/amosblomqvist/learnharness/compare/58553c6a980ac0f396524c7ae462cf497d0dbd29...8933dbcdf4a951e0fa0adecceb3aaa1f26127011). This documentation review does not integrate those application changes or certify the fork's dependencies as free of advisories.
 
 ## 1. Antigravity connection
 
-Both branches offer an opt-in Antigravity provider over ACP, discover models and thinking levels, expose LearnHarness tools over local MCP, and resume compatible sessions. Antigravity handles model routing and billing. The implementations differ in setup, credential handling, and how they continue a conversation. See [original main's Antigravity integration](https://github.com/amosblomqvist/learnharness/blob/91ebc9ff1aadf5cef6881384fb18c98a513d0a2f/docs/antigravity-acp.md) and [the fork's Antigravity guide](antigravity.md).
+Both branches offer an opt-in Antigravity provider over ACP, discover models and thinking levels, expose LearnHarness tools over local MCP, and resume compatible sessions. Antigravity handles model routing and billing. The implementations differ in setup, credential handling, and how they continue a conversation. See [original main's Antigravity integration](https://github.com/amosblomqvist/learnharness/blob/8933dbcdf4a951e0fa0adecceb3aaa1f26127011/docs/antigravity-acp.md) and [the fork's Antigravity guide](antigravity.md).
 
 | Area | Original `main` | Pinned fork |
 | --- | --- | --- |
@@ -57,7 +60,9 @@ Both branches offer an opt-in Antigravity provider over ACP, discover models and
 | Agent and tool execution | The CLI owns the agent loop. The app executes declared MCP tools and refuses generic Antigravity inference requests. | The host integrates Antigravity with its streaming and tool continuation flow, with model discovery, tool permissions and pending learner input tied to the selected runtime. |
 | Conversation history | Starts a new process per turn and resumes through a verified native reference when available. A fresh session can continue an existing conversation with a one-time handoff capped at 256 KiB for historical blocks. The handoff excludes thinking and replaces historical images with placeholders. See [upstream conversation continuation](https://github.com/amosblomqvist/learnharness/commit/811f7cb7). | Can keep a worker waiting for learner input, resume supported completed sessions from private checkpoints, or rebuild context from stored history when necessary. |
 
-Original main's implementation landed in [#1336](https://github.com/amosblomqvist/learnharness/pull/1336). Its [source guide](https://github.com/amosblomqvist/learnharness/blob/91ebc9ff1aadf5cef6881384fb18c98a513d0a2f/docs/antigravity-acp.md#5-references) credits the initial [#1045](https://github.com/amosblomqvist/learnharness/pull/1045) implementation and lists the references for native-session handling.
+Original main's implementation landed in [#1336](https://github.com/amosblomqvist/learnharness/pull/1336). Its [source guide](https://github.com/amosblomqvist/learnharness/blob/8933dbcdf4a951e0fa0adecceb3aaa1f26127011/docs/antigravity-acp.md#5-references) credits the initial [#1045](https://github.com/amosblomqvist/learnharness/pull/1045) implementation and lists the references for native-session handling.
+
+Original main also keeps Antigravity input acceptance and native turn settlement on its ACP route. On Windows those writes require atomic replacement. An empty main turn reports an error and does not publish a new native continuation reference. See [the upstream native persistence update](https://github.com/amosblomqvist/learnharness/commit/76e4d3c6).
 
 ## 2. Context limits and compaction
 
@@ -96,6 +101,8 @@ Plan, side conversations, and the next Practice problem already have upstream UI
 **Language limitation:** the first four commands still insert hardcoded **German drafts** in this fork. They do not send automatically. They were removed from the proposed upstream PR, not from this fork. While a question is open, `/hint`, `/recap`, and `/example` use its side conversation; `/check` is unavailable. `/check` is Teach-only, and `/next` is available between Practice problems when no other draft is waiting.
 
 ## 4. Per-session cheat sheets
+
+Both branches provide editable, automatically saved Markdown notes for a session and let the learner append selected tutor text. Original main provides this through the opt-in Core [Session Notes plugin](https://github.com/amosblomqvist/learnharness/blob/8933dbcdf4a951e0fa0adecceb3aaa1f26127011/plugins/session-notes/README.md), with host-rendered tables, diagrams and math. It saves one Markdown file per session in plugin data and keeps the editor draft when it detects a save conflict. The fork uses its built-in cheat sheet. Its distinct features include adding whole teacher responses with `+` and exporting notes to PDF, DOCX and plain text.
 
 - Persist a Markdown cheat sheet for each session.
 - Add complete teacher answers with `+`, or add selected passages from the selection menu.
