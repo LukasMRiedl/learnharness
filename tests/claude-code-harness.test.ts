@@ -413,3 +413,173 @@ for (const rejection of ["bare-name", "invalid-json"] as const) test(`a send_to_
 	assert.ok(question > prose[0]!, "the message comes before the question");
 	assert.equal(fakeRun.children.length, 1);
 });
+
+const parityPrevious = {
+	type: "check", nodeId: "parity", question: "Which number is even?",
+	options: [{ label: "4", value: "four" }, { label: "5", value: "five" }],
+	correctAnswer: "four", explanation: "Four is twice two.",
+};
+const parityQuiz = {
+	type: "predict", nodeId: "parity", question: "What happens when you double seven?",
+	options: [{ label: "14", value: "fourteen" }, { label: "15", value: "fifteen" }],
+	correctAnswer: "fourteen", explanation: "Seven plus seven is fourteen.",
+};
+const parityExplain = {type:"predict", nodeId:"parity", question:"Why is double any integer even?", correctAnswer:"It is a multiple of two."};
+const parityFeedback = "Doubling an integer produces an even number.";
+const { newUserMessage, pendingQuestionOf } = await import("../src/core/native-messages.ts");
+const { fauxAssistantMessage, fauxToolCall } = await import("@earendil-works/pi-ai");
+const { authEnvRecord } = await import("../src/core/auth-env.ts");
+const { claudeLessonRoute } = await import("../src/agent/claude-code/api-lesson-route.ts");
+const { createClaudeCodeProvider } = await import("../src/agent/claude-code/provider.ts");
+const { piModels } = await import("../src/agent/models.ts");
+const parityFeedbackInput = { message: parityFeedback };
+const ack = JSON.stringify({ fake:"call", id:"toolu_fixture_send", name:"send_to_user", arguments:parityFeedbackInput });
+const send = toolBatch(toolUseLines(0, "toolu_fixture_send", "mcp__learnharness__send_to_user", parityFeedbackInput));
+const fixedModel = "claude-sonnet-5-5";
+const apiKey = "sk-ant-api03-fixture-local-not-a-real-key";
+function nativeInit(source = "ANTHROPIC_API_KEY", model = fixedModel, mode = "quiz") {
+	return JSON.stringify({type:"system",subtype:"init",apiKeySource:source,claude_code_version:"2.1.351",model,
+		tools:["mcp__learnharness__"+mode],mcp_servers:[{name:"learnharness",status:"connected"}]});
+}
+function callTool(name: string, args: object, id = "toolu_fixture_next") {
+	return JSON.stringify({ fake:"start-call", id, name, arguments:args });
+}
+const hold = JSON.stringify({ fake:"hold" });
+function cliEnd(text = "", reason = "end_turn") {
+	return [
+		streamEvent({ type: "message_start", message: { usage: {} } }),
+		...(text ? [streamEvent({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+			streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }),
+			streamEvent({ type: "content_block_stop", index: 0 })] : []),
+		streamEvent({ type: "message_delta", delta: { stop_reason: reason }, usage: {} }),
+		streamEvent({ type: "message_stop" }),
+	];
+}
+function seedParity(t: TestContext, mode: "quiz" | "explain", direct = true) {
+	const id = createClaudeCodeChat(t);
+	if (direct) chatStore.saveSettings(id, {model:{provider:"claude-code",id:"sonnet-direct-api"}});
+	chatStore.saveTree(id, { nodes:[{id:"parity", title:"Parity"}], edges:[], version:1 });
+	chatStore.saveMessages(id, [
+		newUserMessage("Teach me parity."),
+		{...fauxAssistantMessage(fauxToolCall("probe_done", {}, {id:"probe"}), {stopReason:"toolUse"}),id:"probe-call"},
+		{ id:"probe-result", role:"toolResult", toolCallId:"probe", toolName:"probe_done", content:[], details:{ok:true}, isError:false, timestamp:1 },
+		{...fauxAssistantMessage(fauxToolCall(mode, mode === "quiz" ? parityPrevious : {type:"check", nodeId:"parity", question:parityPrevious.question, correctAnswer:"Four is twice two."}, {id:"previous"}), {stopReason:"toolUse"}),id:"previous-question"},
+	]);
+	return id;
+}
+
+function savedEnv(t: TestContext, entries: Record<string,string|undefined>) {
+	const old = Object.fromEntries(Object.keys(entries).map(k => [k,process.env[k]]));
+	for(const [k,v] of Object.entries(entries)) { if(v===undefined) delete process.env[k]; else process.env[k]=v; }
+	t.after(() => { for(const [k,v] of Object.entries(old)) { if(v===undefined) delete process.env[k]; else process.env[k]=v; } });
+}
+
+test("Claude extra request opt-in does not admit a subscription, gateway, helper, proxy, another cloud, or app-injected key", t => {
+	const yes = { LH_CLAUDE_CODE_FIRST_PARTY_FOLLOW_UP:"1", ANTHROPIC_API_KEY:apiKey };
+	assert.ok(claudeLessonRoute(yes));
+	for (const bad of [{LH_CLAUDE_CODE_FIRST_PARTY_FOLLOW_UP:"true"}, {ANTHROPIC_API_KEY:"sk-ant-oat01-fixture"}, {ANTHROPIC_BASE_URL:"https://another.invalid"},
+		{CLAUDE_CODE_USE_BEDROCK:"1"}, {ANTHROPIC_AUTH_TOKEN:"secret"}, {CLAUDE_CODE_OAUTH_TOKEN:"secret"}, {HTTPS_PROXY:"http://example.invalid"}, {ANTHROPIC_API_KEY_HELPER:"suggestion"}]) {
+		assert.equal(claudeLessonRoute({...yes,...bad}),undefined);
+	}
+	const provenance=authEnvRecord();
+	const origReal=provenance.realEnv.has("ANTHROPIC_API_KEY");
+	const origFill=provenance.fillGap.has("ANTHROPIC_API_KEY");
+	provenance.realEnv.delete("ANTHROPIC_API_KEY");
+	provenance.fillGap.add("ANTHROPIC_API_KEY");
+	savedEnv(t,yes);
+	t.after(()=>{ if(origReal) provenance.realEnv.add("ANTHROPIC_API_KEY"); if(!origFill) provenance.fillGap.delete("ANTHROPIC_API_KEY"); });
+	assert.equal(claudeLessonRoute(),undefined,"the launcher cannot use a key injected by LearnHarness's API settings");
+});
+
+for (const kind of ["quiz", "explain", "declined", "already posed", "no consent", "pause", "double intents", "API retry", "missing preflight", "wrong API key source", "rotated key", "rotated before ACK", "native alias", "model changed", "abort"] as const) {
+	test("Claude verified native optional question: "+kind, { timeout:9000 }, async (t) => {
+		const alreadyQuiz = kind === "already posed";
+		const mode = kind === "explain" ? "explain" : "quiz";
+		const contents = mode === "quiz" ? parityQuiz : parityExplain;
+		const showCard = kind === "quiz" || kind === "explain" || alreadyQuiz;
+		const shouldTry = ["quiz", "explain", "declined", "double intents", "API retry", "missing preflight", "abort"].includes(kind);
+		const nativeAlias = kind === "native alias";
+		const replayedPrimary = kind === "rotated before ACK";
+		savedEnv(t,{LH_CLAUDE_CODE_FIRST_PARTY_FOLLOW_UP:kind==="no consent" ? undefined : "1",ANTHROPIC_API_KEY:apiKey});
+		const nextQuestion=toolUseLines(0,"toolu_fixture_next","mcp__learnharness__"+mode,contents);
+		const pose = [...toolBatch(nextQuestion),callTool(mode,contents),hold];
+		const wait = [JSON.stringify({ fake:"checkpoint" }),JSON.stringify({ fake:"wait-for-message" })];
+		const main = [nativeInit(kind==="wrong API key source" ? "none" : "ANTHROPIC_API_KEY"), ...send,
+			...(replayedPrimary ? wait : []), ack,
+			...(kind==="rotated key" || kind==="model changed" ? wait : []),
+			...(alreadyQuiz ? pose : cliEnd("", kind==="pause" ? "pause_turn" : "end_turn"))];
+		const second=[nativeInit("ANTHROPIC_API_KEY",fixedModel,mode),...(kind==="declined" ? cliEnd("NO_QUESTION") : kind==="abort" ? [...wait,...pose]
+			: kind==="double intents" ? [...toolBatch(nextQuestion,toolUseLines(1, "toolu_bad_sibling", "mcp__learnharness__"+mode, contents)),callTool(mode,contents),hold]
+			: kind==="API retry" ? [JSON.stringify({type:"system",subtype:"api_retry"}),...pose] : pose)];
+		const withModels = (scenario: string[]) => scenario.map(line => {
+			const raw = JSON.parse(line);
+			if (raw.event?.type === "message_start") raw.event.message.model = fixedModel;
+			return JSON.stringify(raw);
+		});
+		const scenarios = shouldTry ? [main,second,[nativeInit(),...cliEnd("Later foreground.")]] : replayedPrimary
+			? [main,[nativeInit(),...cliEnd()]] : [main];
+		const fake=createFakeRun(t,scenarios.map(withModels));
+		const id=seedParity(t,mode,!nativeAlias);
+		if(mode==="explain") writeSettings({ ...(readSettings() ?? {version:1}), agent:{tools:{explain:true}} });
+		const seen:{args:string[];prompt:string;env:NodeJS.ProcessEnv}[]=[];
+		const stream = createClaudeCodeStreamFunction(async (args, opts) => {
+			seen.push({args,prompt:readFileSync(args[args.indexOf("--system-prompt-file")+1]!, "utf8"),env:opts.env});
+			const i=seen.length;
+			if(i===2 && shouldTry) assert.ok(fake.children[0]!.exitCode!==null || fake.children[0]!.signalCode!==null, "original CLI ended before optional launch");
+			const preflight=kind==="missing preflight" && i===2 ? {} : {apiKeySource:"ANTHROPIC_API_KEY",tokenSource:"none"};
+			const child=await fake.runClaude(args,{...opts,env:{...opts.env,FAKE_CLAUDE_PREFLIGHT:JSON.stringify(preflight)}});
+			if(kind==="abort" && i===2) child!.once("message",()=>{ runningTurn(id)?.abort(); });
+			if((kind==="rotated key" || replayedPrimary) && i===1) child!.once("message",()=>{ process.env.ANTHROPIC_API_KEY="sk-ant-api03-rotated-fixture"; child!.send("continue"); });
+			if(kind==="model changed" && i===1) child!.once("message",()=>{ chatStore.saveSettings(id,{model:{provider:"claude-code",id:"opus-direct-api"}}); child!.send("continue"); });
+			return child;
+		});
+		const models=piModels();
+		const realProvider=models.getProvider("claude-code")!;
+		models.setProvider(createClaudeCodeProvider(stream));
+		t.after(()=>{ models.setProvider(realProvider); });
+		const wire=await runChatTurn(id,{type:"answer",toolCallId:"previous",answer:{kind:mode,questionText:parityPrevious.question,dontKnow:true,answers:[],answeredAt:"2026-01-01T00:00:00Z"}},undefined);
+		const messages=chatStore.getChat(id)!.messages;
+		assert.equal(fake.children.length,shouldTry || replayedPrimary ? 2 : 1);
+		assert.equal(seen.length, fake.children.length, "no attempted extra process even after a quiet or rejected candidate");
+		assert.equal(pendingQuestionOf(messages)?.toolCallId,showCard ? "toolu_fixture_next" : undefined);
+		assert.equal(messages.filter(m => m.role==="toolResult" && m.toolCallId==="previous").length,1);
+		const delivered=messages.filter(m => m.role==="toolResult" && m.toolCallId==="toolu_fixture_send");
+		assert.equal(delivered.length,1);
+		assert.equal((delivered[0] as {isError:boolean}).isError,false);
+		assert.match(JSON.stringify(delivered),/Message received for display/);
+		assert.equal(projectView(messages).flatMap(m=>m.parts).filter(p=>p.type==="text" && p.text===parityFeedback).length,1);
+		assert.doesNotMatch(wire+JSON.stringify(messages),/NO_QUESTION|Your feedback is already visible|bad_sibling|sk-ant-api03/);
+		assert.ok(!seen[0]!.prompt.includes("NO_QUESTION"));
+		assert.equal(seen[0]!.args.includes("--bare"),!nativeAlias);
+		assert.equal(seen[0]!.env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST,nativeAlias ? undefined : "1");
+		assert.equal(seen[0]!.args[seen[0]!.args.indexOf("--model")+1],"sonnet");
+		if (replayedPrimary) {
+			assert.equal(seen[1]!.env.ANTHROPIC_API_KEY,"sk-ant-api03-rotated-fixture");
+			assert.ok(!seen[1]!.prompt.includes("NO_QUESTION"),"a fresh replay cannot inherit the earlier delivery's permission");
+		}
+		if(shouldTry) {
+			const optional=seen[1]!;
+			assert.equal(optional.args[optional.args.indexOf("--allowedTools")+1],"mcp__learnharness__"+mode);
+			assert.equal(optional.args[optional.args.indexOf("--max-turns")+1],"1");
+			assert.equal(optional.args[optional.args.indexOf("--model")+1],fixedModel);
+			assert.ok(optional.args.includes("--no-session-persistence"));
+			assert.equal(optional.env.CLAUDE_CODE_MAX_RETRIES,"0");
+			assert.equal(optional.env.ANTHROPIC_API_KEY,apiKey);
+			assert.equal(optional.env.ANTHROPIC_BASE_URL,"https://api.anthropic.com");
+			assert.equal(optional.env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST,"1");
+			assert.match(optional.prompt,/NO_QUESTION/);
+			await Promise.all(fake.children.slice(0,2).map(waitForExit));
+			if(kind==="missing preflight") {
+				assert.throws(()=>readFileSync(fake.stdinFiles[1]!,"utf8"),{code:"ENOENT"},"never send prompt to an unattested child");
+			} else {
+				assert.match(readFileSync(fake.stdinFiles[1]!,"utf8"),/Doubling an integer produces an even number/);
+			}
+		}
+		if(kind==="quiz") {
+			await runChatTurn(id,{type:"answer",toolCallId:"toolu_fixture_next",answer:{kind:"quiz",questionText:parityQuiz.question,dontKnow:true,answers:[],answeredAt:"2026-01-01T00:00:01Z"}},undefined);
+			assert.equal(fake.children.length,3,"the selected proposal is answered via ordinary new CLI replay, not an optional lease");
+			assert.match(readFileSync(fake.stdinFiles[2]!,"utf8"),/What happens when you double seven/);
+			assert.doesNotMatch(readFileSync(fake.stdinFiles[2]!,"utf8")+seen[2]!.prompt,/NO_QUESTION|Your feedback is already visible/);
+		}
+	});
+}

@@ -37,7 +37,7 @@ export async function refreshConnectionCatalog(provider?: string, { notifyCatalo
 	]);
 }
 function connectionModel(provider: string, id: string): Model<Api> | undefined {
-	if (provider === CLAUDE_CODE_PROVIDER && !claudeCodeAvailable()) return undefined;
+	if (provider === CLAUDE_CODE_PROVIDER && (!claudeCodeAvailable() || claudeDirectApiAlias(id) && !claudeDirectApiRoute())) return undefined;
 	if (provider === ANTIGRAVITY_PROVIDER) return antigravityAvailable() ? antigravityModel(id) : undefined;
 	return provider === "chatgpt" ? chatGPTModel(id) : nativeSubscriptionId(provider) ? nativeSubscriptionModel(provider, id) : piModels().getModel(provider, id);
 }
@@ -59,6 +59,8 @@ import type { EffectiveModelSpec, EffectiveSlot } from "../core/settings-resolut
 import { AUTH_PROVIDER_KEYS, CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
+import { claudeDirectApiAlias } from "../core/contracts/claude-code.ts";
+import { claudeDirectApiRoute } from "../agent/claude-code/api-lesson-route.ts";
 import { antigravityAvailable, antigravityCatalogError, antigravityDiscoveryNeeded, refreshAntigravityCatalog } from "./antigravity-config.ts";
 import { antigravityModel, antigravityModels } from "../agent/antigravity/catalog.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
@@ -229,11 +231,13 @@ export function catalogContextLimits(): Map<string, number> {
  *  pins (the settings UI's per-role default captions). */
 export function modelCatalog(): ModelCatalogResponse {
 	const keyed = keyedProviderIds();
+	const hasDirectClaude = !!claudeDirectApiRoute();
 	const models = piModels()
 		.getProviders()
 		.filter((p) => keyed.has(p.id))
 		.flatMap((p) => piModels().getModels(p.id))
 		.concat(keyed.has(ANTIGRAVITY_PROVIDER) ? antigravityModels() : [])
+		.filter(model => hasDirectClaude || model.provider !== CLAUDE_CODE_PROVIDER || !claudeDirectApiAlias(model.id))
 		.map(toModelDto)
 		.sort((a, b) => (a.provider === b.provider ? a.id.localeCompare(b.id) : a.provider.localeCompare(b.provider)))
 		.concat([...chatGPTModels(), ...nativeSubscriptionModels()].map(toModelDto));
