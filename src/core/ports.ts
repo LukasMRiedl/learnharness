@@ -63,6 +63,11 @@ export interface ChatStore {
 	getChat(id: string): StoredChatRecord | null;
 	/** Local provider resume cache; absent clears it without changing activity. */
 	saveAntigravityResume(id: string, reference?: AntigravityResumeReference): void;
+	/** Atomically save one question and its private warm-parent binding. */
+	stageAntigravityLessonQuestion?(expected: StoredChatRecord, question: LhMessage | undefined, allowed: () => boolean): boolean;
+	/** Before native prompt dispatch, atomically persist one exact accepted answer
+	 * and consume the staged question's warm binding. */
+	acceptStagedAntigravityLessonAnswer?(expected: StoredChatRecord, answer: LhMessage): void;
 	/** All sessions, newest activity first (the sidebar's list view). */
 	listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[];
 	/** Persist the full native message list (the record IS the agent
