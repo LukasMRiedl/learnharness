@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,50 +18,95 @@ mkdirSync(path);
 const log = join(scratch, "calls");
 const promptLog = join(scratch, "prompts");
 const retryFlag = join(scratch, "native-attempt-failed");
+const lessonCase = join(scratch, "optional-lesson-case");
+const refuseParent = join(scratch, "refuse-parent");
+const requireFreshId = join(scratch, "use-distinct-native-id");
 const script = join(scratch, "fixture.cjs");
 writeFileSync(log, "");
 writeFileSync(promptLog, "");
 writeFileSync(script, `
 const fs = require('node:fs');
 const record = s => fs.appendFileSync(${JSON.stringify(log)}, s+'\\n');
-if (process.argv.includes('--version')) { record('--version'); console.log('1.5.28'); process.exit(); }
+if (process.argv.includes('--version')) { record('--version'); console.log('1.5.30'); process.exit(); }
 const rl = require('node:readline').createInterface({input:process.stdin});
-let server;
+let server; let nativeSessionId = 'fixture-session'; let activeLessonPrompt;
+const cases = ${JSON.stringify(lessonCase)};
 const send = obj => process.stdout.write(JSON.stringify(obj)+'\\n');
 rl.on('line', async line => {
  const {id,method,params} = JSON.parse(line);
  record(method === 'session/new' && !params.mcpServers?.length ? 'catalog session/new' : method);
  const reply = result => send({jsonrpc:'2.0',id,result});
- if (method === 'initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.28'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
- else if (method === 'session/new' || method === 'session/resume') {
+ if (method === 'initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.30'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{},fork:{}}}});
+ else if (method === 'session/new' || method === 'session/resume' || method === 'session/fork') {
+   if (method === 'session/resume' && fs.existsSync(${JSON.stringify(refuseParent)}))
+     return send({jsonrpc:'2.0',id,error:{code:-32002}});
    server = params.mcpServers?.[0];
-   if (server) await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:0,method:'tools/list',params:{}})});
-   reply({sessionId:'fixture-session',configOptions:[{id:'model',type:'select',currentValue:'fixture-model',options:[{value:'fixture-model',name:'Fixture model'}]}]});
+   if (method === 'session/fork' && (!process.argv.some(value=>value.startsWith('--agent=lh-optional-lesson-question')) || params.sessionId !== 'fixture-session'))
+     return send({jsonrpc:'2.0',id,error:{code:-32602}});
+   nativeSessionId = method === 'session/fork' ? 'fixture-optional-branch' : method === 'session/resume' ? params.sessionId : server && fs.existsSync(${JSON.stringify(requireFreshId)}) ? 'fixture-cold-new' : 'fixture-session';
+   if (server) {
+     const tools = await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:0,method:'tools/list',params:{}})});
+     if (method === 'session/fork') record('fork tools:'+(await tools.json()).result.tools.map(tool=>tool.name).join(','));
+   }
+   reply({sessionId:nativeSessionId,configOptions:[{id:'model',type:'select',currentValue:'fixture-model',options:[{value:'fixture-model',name:'Fixture model'}]}]});
  } else if (method === 'session/prompt') {
    const prompt = JSON.stringify(params.prompt);
    fs.appendFileSync(${JSON.stringify(promptLog)}, prompt+'\\n');
+   const lesson = fs.existsSync(cases) ? fs.readFileSync(cases,'utf8') : '';
+   const update = update => send({jsonrpc:'2.0',method:'session/update',params:{sessionId:nativeSessionId,update}});
+   if (nativeSessionId==='fixture-optional-branch' || prompt.includes('Pose prior native lesson')) {
+     const optional = nativeSessionId==='fixture-optional-branch';
+     if (optional && !prompt.includes('LearnHarness automatic check')) return reply({stopReason:'refusal'});
+     if (optional && lesson==='decline') {
+       update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'NO_QUESTION'}});
+       return reply({stopReason:'end_turn'});
+     }
+     if (optional && (lesson==='hold' || lesson==='steer')) {
+       activeLessonPrompt = id; record('fork held'); return;
+     }
+     if (optional && lesson==='native tool') {
+       update({sessionUpdate:'tool_call',name:'read_file',status:'in_progress'});
+       activeLessonPrompt = id; return;
+     }
+     activeLessonPrompt = optional ? id : undefined;
+     const question = optional ? 'What happens when you double seven?' : 'What happens when you double six?';
+     const args = {question, nodeId: optional && lesson==='bad node' ? 'unavailable' : 'parity', type:'predict',
+       options:[{label:'Even',value:'even'},{label:'Odd',value:'odd'}], correctAnswer:'even',explanation:'An integer times two is even.'};
+     const mcp = await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:optional?42:14,method:'tools/call',params:{name:'quiz',arguments:args}})});
+     const data=(await mcp.json()).result;
+     if(!optional || activeLessonPrompt===id) { activeLessonPrompt=undefined; return reply({stopReason:data?.isError?'refusal':'cancelled',usage:{inputTokens:4,outputTokens:2,totalTokens:6}}); }
+     return;
+   }
+   if (prompt.includes('First genuine learner assessment answer')) {
+     update({sessionUpdate:'usage_update',size:1_000_000,used:2_000});
+     if (lesson!=='empty feedback') update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Doubling an integer produces an even number.'}});
+     return reply({stopReason:'end_turn',usage:{inputTokens:300,outputTokens:80,totalTokens:380}});
+   }
    if (prompt.includes('Retriable fixture input') && !fs.existsSync(${JSON.stringify(retryFlag)})) {
      fs.writeFileSync(${JSON.stringify(retryFlag)}, '');
      process.exit(0);
    }
    if (prompt.includes('Retriable fixture input') || prompt.includes('Continuation fixture input')) {
-     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Continued native output'}}}});
+     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:nativeSessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Continued native output'}}}});
      return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
    }
    if (prompt.includes('Silent empty') || prompt.includes('Silent thinking') || prompt.includes('Silent whitespace')) {
      // Vendor-native tool activity is not an actual authenticated LH call.
-     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'tool_call',toolCallId:'native-read',title:'Native read attempt',kind:'read',status:'failed'}}});
-     if (prompt.includes('Silent thinking')) send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Thinking without a learner reply'}}}});
-     if (prompt.includes('Silent whitespace')) send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'   \\n  '}}}});
+     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:nativeSessionId,update:{sessionUpdate:'tool_call',toolCallId:'native-read',title:'Native read attempt',kind:'read',status:'failed'}}});
+     if (prompt.includes('Silent thinking')) send({jsonrpc:'2.0',method:'session/update',params:{sessionId:nativeSessionId,update:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Thinking without a learner reply'}}}});
+     if (prompt.includes('Silent whitespace')) send({jsonrpc:'2.0',method:'session/update',params:{sessionId:nativeSessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'   \\n  '}}}});
      return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
    }
    if (prompt.includes('Plain answer')) {
-     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Plain teacher output'}}}});
+     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:nativeSessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Plain teacher output'}}}});
      return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
    }
    const response = await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'ask_user_question',arguments:{question:'What next?'}}})});
    const tool = (await response.json()).result;
    reply({stopReason:tool?.isError?'refusal':'cancelled',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
+ } else if (method === 'session/cancel' && activeLessonPrompt) {
+   send({jsonrpc:'2.0',id:activeLessonPrompt,result:{stopReason:'cancelled',usage:{inputTokens:4,outputTokens:2,totalTokens:6}}});
+   activeLessonPrompt=undefined;
  } else if (method === 'session/close') reply({});
 });
 `);
@@ -73,13 +120,15 @@ after(() => { process.env.PATH = oldPath; rmSync(scratch, { recursive: true, for
 const { settingsStore } = await import("../src/store/settings.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
-const { clearTurnFailure, runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
-const { danglingQuestionOf, activeProblemOf, newUserMessage, newAnswerResult, newProblemDismissedMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, PRACTICE_PROBLEM_TOOL } = await import("../src/core/native-messages.ts");
+const { abortTurn, clearTurnFailure, runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
+const { steerLiveChat } = await import("../src/server/jobs.ts");
+const { danglingQuestionOf, activeProblemOf, newUserMessage, newUserSteer, newAnswerResult, newProblemDismissedMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, PRACTICE_PROBLEM_TOOL } = await import("../src/core/native-messages.ts");
 const { newSideThread, newSideQuestion, sideChatLessonDocument, sideConversationEntries } = await import("../src/core/side-chat.ts");
 const { projectView } = await import("../src/core/view.ts");
 const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
 const { graphStore } = await import("../src/store/graph.ts");
 const { closeLiveAcpSession } = await import("../src/agent/antigravity/acp-agent.ts");
+const { installAntigravityLessonFollowUpFixture } = await import("../src/agent/antigravity/lesson-follow-up.ts");
 const { antigravityModels, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
 const { refreshAntigravityCatalog } = await import("../src/server/antigravity-config.ts");
 const { GET: getChat } = await import("../app/api/chats/[id]/route.ts");
@@ -676,3 +725,156 @@ for (const dismissed of [false, true]) test(`practice continues fresh ${dismisse
    assert.equal(activeProblemOf(saved.messages)?.toolCallId, dismissed ? undefined : "practice-call");
  } finally { await closeLiveAcpSession(chat.id); }
 });
+
+
+for (const kind of ["quiz", "explain"] as const) test("detached lesson: " + kind + " atomically hands only the trusted card to the original warm session", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ const text = "What happens when you double seven?";
+ const call = fauxToolCall(kind, {
+   type: "predict", nodeId: "parity", question: text,
+   ...(kind==="quiz" ? { options:[{ label:"14", value:"14" },{ label:"15", value:"15" }], correctAnswer:"14", explanation:"Twice seven is fourteen." } : { correctAnswer:"Twice seven is fourteen." }),
+ }, { id: "spike-expected-"+kind });
+ const q: LhMessage = { ...fauxAssistantMessage([call], { stopReason: "toolUse" }), id: "spike-own-"+kind, provider: "antigravity", model: "fixture-model" };
+ try {
+  await pose(chat.id, "Plain answer");
+  chatStore.saveTree(chat.id, { nodes:[{id:"parity",title:"Parity"}], edges:[], version:1 });
+  const expected = chatStore.getChat(chat.id)!;
+  assert(expected.antigravityResume);
+  assert.equal(expected.antigravityResume.sessionId,"fixture-session");
+  const file=join(scratch,"chats",chat.id+".json");
+  const before=readFileSync(file,"utf8");
+  assert.equal(chatStore.stageAntigravityLessonQuestion!(expected,undefined,()=>true),false);
+  assert.equal(chatStore.stageAntigravityLessonQuestion!(expected,q,()=>false),false);
+  assert.equal(readFileSync(file,"utf8"),before);
+  const rename=fs.renameSync;
+  let hadFailure = false;
+  fs.renameSync=(oldName,newName) => {
+   if (newName===file) { hadFailure=true; throw Object.assign(new Error("fixture atomic publish refused"),{code:"EIO"}); }
+   return rename(oldName,newName);
+  };
+  try { assert.throws(()=>chatStore.stageAntigravityLessonQuestion!(expected,q,()=>true),/atomic publish refused/); }
+  finally { fs.renameSync=rename; }
+  assert(hadFailure);
+  assert.equal(readFileSync(file,"utf8"),before,"atomic publish failed; no card, no resume loss");
+  const bad={...q,content:[{...call,arguments:{...call.arguments,nodeId:"unknown-plan-node"}}]} satisfies LhMessage;
+  assert.equal(chatStore.stageAntigravityLessonQuestion!(expected,bad,()=>true),false);
+  chatStore.saveSettings(chat.id,{...nativeSettings,thinkingLevel:"low"});
+  const changed=readFileSync(file,"utf8");
+  assert.equal(chatStore.stageAntigravityLessonQuestion!(expected,q,()=>true),false,"model setting changed while branch work was in flight");
+  assert.equal(readFileSync(file,"utf8"),changed);
+  chatStore.saveSettings(chat.id,nativeSettings);
+  const expectedNow=chatStore.getChat(chat.id)!;
+  assert.equal(chatStore.stageAntigravityLessonQuestion!(expectedNow,q,()=>true),true);
+  const saved=chatStore.getChat(chat.id)!;
+  assert.deepEqual(saved.messages,[...expectedNow.messages,q]);
+  assert.equal(saved.antigravityResume?.sessionId,expectedNow.antigravityResume?.sessionId);
+  assert.equal(saved.antigravityResume?.fingerprint,expectedNow.antigravityResume?.fingerprint);
+  assert.equal(saved.antigravityResume?.detachedLessonQuestion?.messageId,q.id);
+  assert.equal(chatStore.stageAntigravityLessonQuestion!(expectedNow,q,()=>true),false,"same occurrence cannot commit twice");
+  assert.equal(chatStore.stageAntigravityLessonQuestion!(saved,q,()=>true),false,"existing pending card protects original and refuses duplicate");
+  await coldNativeRead(chat.id);
+  const publicChat=await (await getChat(new Request("http://localhost/api/chats/"+chat.id),{params:Promise.resolve({id:chat.id})})).json();
+  assert.equal(danglingQuestionOf(publicChat.messages)?.toolCallId,call.id);
+  assert.equal(danglingQuestionOf(publicChat.messages)?.tool,kind);
+  assert(!("antigravityResume" in publicChat));
+  writeFileSync(requireFreshId,"");
+  const beforeCalls=readFileSync(log,"utf8").length, beforePrompt=readFileSync(promptLog,"utf8").length;
+  const continued=await continueWithNative(chat.id,{type:"answer",toolCallId:call.id,answer:{
+   kind,questionText:text,dontKnow:false,answers:[],text:continueText,answeredAt:new Date().toISOString(),
+  }});
+  const methods=readFileSync(log,"utf8").slice(beforeCalls).split("\n").filter(method=>["session/new","session/resume","session/prompt"].includes(method));
+  assert.deepEqual(methods,["session/resume","session/prompt"],"resumes exact parent, never replays full prefix or adopts speculative fork");
+  const prompt = readFileSync(promptLog,"utf8").slice(beforePrompt);
+  assert.match(prompt,new RegExp(text.replace("?", "[?]")));
+  assert.doesNotMatch(prompt,/Plain teacher output|Plain answer/, "existing native prefix not replayed");
+  assert.equal(prompt.split(continueText).length-1,1);
+  assert.equal(continued.antigravityResume?.sessionId,"fixture-session");
+  assert.equal(continued.antigravityResume?.detachedLessonQuestion,undefined);
+  assert.notEqual(continued.antigravityResume?.fingerprint,expectedNow.antigravityResume?.fingerprint);
+  assert.equal(continued.messages.filter(m=>m.role==="toolResult" && m.toolCallId===call.id).length,1);
+  assert.deepEqual(continued.messages.slice(0,saved.messages.length),saved.messages);
+ } finally {
+  rmSync(requireFreshId,{force:true});
+  await closeLiveAcpSession(chat.id);
+ }
+});
+
+for (const lesson of ["positive", "resume unavailable", "decline", "bad node", "native tool", "hold", "steer", "disabled"] as const) {
+ test("native lesson fork: " + lesson + " before exact warm parent continuation", { timeout: 20_000 }, async () => {
+  const chat = newSession();
+  const uninstall = lesson === "disabled" ? undefined : installAntigravityLessonFollowUpFixture((args, { cwd, env }) =>
+   spawn(process.execPath, [script, ...args], { cwd, env, stdio: ["pipe", "pipe", "pipe"] }));
+  try {
+   writeFileSync(lessonCase, lesson);
+   chatStore.saveTree(chat.id, { nodes:[{id:"parity",title:"Parity"}], edges:[], version:1 });
+   chatStore.saveMessages(chat.id, [
+    {...fauxAssistantMessage(fauxToolCall("probe_done", {}, {id:"probe-fork-fixture"}), {stopReason:"toolUse"}),id:"probe-fork-start"},
+    {id:"probe-fork-done",role:"toolResult",toolCallId:"probe-fork-fixture",toolName:"probe_done",content:[],details:{ok:true},isError:false,timestamp:1},
+   ]);
+   await pose(chat.id, "Pose prior native lesson");
+   const prior = danglingQuestionOf(chatStore.getChat(chat.id)!.messages);
+   assert.equal(prior?.tool,"quiz");
+   assert.equal(chatStore.getChat(chat.id)!.antigravityResume?.sessionId,"fixture-session");
+   const before = readFileSync(log,"utf8").length;
+   const pending = runInput(chat.id,{type:"answer",toolCallId:prior!.toolCallId,answer:{
+    kind:"quiz",questionText:"What happens when you double six?",dontKnow:false,answers:[],text:"First genuine learner assessment answer",answeredAt:new Date().toISOString(),
+   }});
+   if (lesson==="hold" || lesson==="steer") {
+    const end=Date.now()+6_000;
+    while (!readFileSync(log,"utf8").slice(before).includes("fork held") && Date.now()<end) await new Promise(resolve=>setTimeout(resolve,20));
+    assert.match(readFileSync(log,"utf8").slice(before),/fork held/);
+    if (lesson==="hold") assert.deepEqual(abortTurn(chat.id),{ok:true});
+    else assert(steerLiveChat(chat.id,newUserSteer("New learner input supersedes optional question", "newer-lesson-fixture")));
+   }
+   const wire = await pending;
+   assert.match(wire,/Doubling an integer produces an even number/);
+   assert.doesNotMatch(wire,/NO_QUESTION|LearnHarness automatic check/);
+   const saved = chatStore.getChat(chat.id)!;
+   assert.equal(saved.antigravityResume?.sessionId,"fixture-session");
+   const measures = readFileSync(log,"utf8").slice(before);
+   assert.equal(measures.split("\n").filter(m=>m==="session/fork").length,lesson==="disabled"?0:1);
+   assert.equal(measures.split("\n").filter(m=>m==="session/prompt").length,lesson==="disabled"?1:2);
+   if (lesson!=="disabled") assert.match(measures,/fork tools:quiz/);
+   await coldNativeRead(chat.id);
+   const publicChat=await (await getChat(new Request("http://localhost/api/chats/"+chat.id),{params:Promise.resolve({id:chat.id})})).json();
+   const staged=danglingQuestionOf(publicChat.messages);
+   const published = lesson==="positive" || lesson==="resume unavailable";
+   assert.equal(staged?.tool,published?"quiz":undefined);
+   assert(!("antigravityResume" in publicChat));
+   assert(!JSON.stringify(publicChat.messages).includes("NO_QUESTION"));
+   assert(!JSON.stringify(publicChat.messages).includes("LearnHarness automatic check"));
+   if (published) {
+    const stagedInput: Parameters<typeof handleChatInput>[1] = {type:"answer",toolCallId:staged!.toolCallId,answer:{
+     kind:"quiz",questionText:"What happens when you double seven?",dontKnow:false,answers:[],text:continueText,answeredAt:new Date().toISOString(),
+    }};
+    if (lesson==="resume unavailable") {
+     writeFileSync(refuseParent,"");
+     const file=join(scratch,"chats",chat.id+".json");
+     const bytes=readFileSync(file,"utf8");
+     const offset=readFileSync(log,"utf8").length;
+     const refused = await runInput(chat.id,stagedInput);
+     assert.match(refused,/could not resume the saved lesson question with its original session/);
+     assert.equal(readFileSync(file,"utf8"),bytes,"unavailable warm parent must leave the answerable question and binding unchanged");
+     assert.equal(danglingQuestionOf(chatStore.getChat(chat.id)!.messages)?.toolCallId,staged!.toolCallId);
+     assert.deepEqual(readFileSync(log,"utf8").slice(offset).split("\n").filter(method=>["session/new","session/resume","session/fork","session/prompt"].includes(method)),["session/resume"]);
+     rmSync(refuseParent,{force:true});
+    }
+    const beforeAnswer = readFileSync(log,"utf8").length, beforePrompt=readFileSync(promptLog,"utf8").length;
+    const final = await continueWithNative(chat.id,stagedInput);
+    assert.equal(final.antigravityResume?.sessionId,"fixture-session");
+    assert.equal(final.antigravityResume?.detachedLessonQuestion,undefined);
+    assert.equal(final.messages.filter(msg=>msg.role==="toolResult" && msg.toolCallId===staged?.toolCallId).length,1);
+    assert.deepEqual(readFileSync(log,"utf8").slice(beforeAnswer).split("\n").filter(method=>["session/new","session/resume","session/fork","session/prompt"].includes(method)),["session/resume","session/prompt"]);
+    const handed = readFileSync(promptLog,"utf8").slice(beforePrompt);
+    assert.match(handed,/What happens when you double seven/);
+    assert.equal(handed.split(continueText).length-1,1);
+    assert.doesNotMatch(handed,/automatic check|Doubling an integer produces/);
+   } else assert.equal(saved.antigravityResume?.detachedLessonQuestion,undefined);
+  } finally {
+   uninstall?.();
+   rmSync(lessonCase,{force:true});
+   rmSync(refuseParent,{force:true});
+   await closeLiveAcpSession(chat.id);
+  }
+ });
+}

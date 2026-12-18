@@ -17,8 +17,12 @@ import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSn
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
 import type { LhMessage } from "../core/native-messages.ts";
-import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
+import { activeProblemOf, danglingQuestionOf, nativeInputCause } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
+import { Value } from "typebox/value";
+import { quizInputObject, explainInputObject } from "../core/question-core.ts";
+import { parseQuestionInput } from "../core/tool-parts.ts";
+import { hasUnresolvedQuestion } from "../core/native-messages.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 
 function chatFile(id: string): string {
@@ -168,9 +172,63 @@ function saveMessages(id: string, messages: LhMessage[]): void {
 	writeChat(record, hasSideResume);
 }
 
+function acceptStagedAntigravityLessonAnswer(expected: StoredChatRecord, answer: LhMessage): void {
+	const record = getStoredChat(expected.id);
+	const binding = record?.antigravityResume?.detachedLessonQuestion;
+	const match = !!record && !!binding && record.createdAt === expected.createdAt &&
+		sameAntigravityResume(record.antigravityResume, expected.antigravityResume) &&
+		JSON.stringify(record.messages) === JSON.stringify(expected.messages) &&
+		JSON.stringify(record.settings) === JSON.stringify(expected.settings) &&
+		JSON.stringify(record.tree) === JSON.stringify(expected.tree) &&
+		answer.role === "toolResult" && answer.toolName === binding.tool && answer.toolCallId === binding.callId &&
+		!record.messages.some(message => message.id === answer.id) &&
+		nativeInputCause(answer, record.messages) === "learner" && danglingQuestionOf(record.messages)?.toolCallId === binding.callId;
+	if (!record || !match) throw new Error("The staged Antigravity lesson answer is no longer current");
+	record.messages = [...record.messages, answer];
+	record.updatedAt = new Date().toISOString();
+	delete record.antigravityResume;
+	writeChat(record, true);
+}
+
 /** Persist only a verified native reference, never a transcript or prompt.
  * Silent and not conversation activity. Invalidating is a synchronous write
  * barrier before the native runtime can mutate its session. */
+
+/** Atomically publish one validated question bound to the exact settled
+ * native parent. The private speculative session is never adopted. */
+function stageAntigravityLessonQuestion(
+	expected: StoredChatRecord,
+	question: LhMessage | undefined,
+	allowed: () => boolean,
+): boolean {
+	if (!question || !allowed() || question.role !== "assistant" || question.provider !== "antigravity" ||
+		question.stopReason !== "toolUse" || question.content.length !== 1) return false;
+	const call = question.content[0];
+	if (!call || call.type !== "toolCall" || (call.name !== "quiz" && call.name !== "explain") || !call.id.trim()) return false;
+	const params = call.arguments;
+	if (!Value.Check(call.name === "quiz" ? quizInputObject : explainInputObject, params) ||
+		!params.question.trim() || !parseQuestionInput(call.name, params)) return false;
+	const record = getStoredChat(expected.id);
+	if (!record || record.kind === "practice" || record.createdAt !== expected.createdAt ||
+		JSON.stringify(record.messages) !== JSON.stringify(expected.messages) ||
+		JSON.stringify(record.settings) !== JSON.stringify(expected.settings) ||
+		JSON.stringify(record.tree) !== JSON.stringify(expected.tree) ||
+		!record.antigravityResume || record.antigravityResume.messageCount !== record.messages.length || record.antigravityResume.detachedLessonQuestion || !sameAntigravityResume(record.antigravityResume, expected.antigravityResume) ||
+		!record.tree?.nodes.some(node => node.id === params.nodeId) ||
+		hasUnresolvedQuestion(record.messages) ||
+		record.messages.some(message => message.id === question.id || (message.role === "assistant" &&
+			message.content.some(part => part.type === "toolCall" && part.id === call.id)))) return false;
+	if (!allowed()) return false;
+	record.messages = [...record.messages, question];
+	record.updatedAt = new Date().toISOString();
+	record.antigravityResume = {...record.antigravityResume, detachedLessonQuestion: {
+		messageId: question.id, callId: call.id, tool: call.name,
+		messageDigest: createHash("sha256").update(JSON.stringify(question)).digest("hex"),
+	}};
+	writeChat(record, true);
+	return true;
+}
+
 function saveAntigravityResume(id: string, reference?: AntigravityResumeReference): void {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
@@ -322,6 +380,8 @@ export const chatStore: ChatStore = {
 	getChat,
 	listChats,
 	saveAntigravityResume,
+	stageAntigravityLessonQuestion,
+	acceptStagedAntigravityLessonAnswer,
 	saveMessages,
 	saveImageSnapshot,
 	saveTree,

@@ -128,7 +128,7 @@ export interface AgentBuildOptions {
 	requestCycle?: ChatGPTRequestCycle;
 	lessonAnswer?: LessonAnswer;
 	/** Native session cache authority remains with the server-owned record. */
-	acpResume?: Pick<AcpFrontendOptions, "resume" | "invalidateResume" | "historyHandoff">;
+	acpResume?: Pick<AcpFrontendOptions, "resume" | "invalidateResume" | "historyHandoff" | "acceptStagedLessonAnswer">;
 	/** Tentative context is consumed only when the native prompt was sent. */
 	onNativePromptDispatched?: (messages: readonly AgentMessage[]) => void;
 	/** Offline ACP transport fixture, analogous to an injected Pi stream. */

@@ -92,7 +92,7 @@ export interface PiTurnSpec {
 	/** The canonical end-of-turn seam: persist + usage + extraction + endTurn.
 	 *  Receives the agent's FULL final state (native messages) — the caller
 	 *  persists the slice past its own base count. */
-	onFinish: (messages: AgentMessage[], isAborted: boolean) => void;
+	onFinish: (messages: AgentMessage[], isAborted: boolean, stop: AbortSignal) => void | Promise<void>;
 	/** Tool-call ids already used in this chat's record (THE LACAN FIX,
 	 *  owner-approved 2026-10-04): when present, a ToolCallIdUniquifier
 	 *  sits at this boundary — providers that reset ids every response
@@ -133,7 +133,8 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	const uniquifier = usedToolCallIds ? new ToolCallIdUniquifier(usedToolCallIds) : undefined;
 	const questions = pluginQuestionLedgerFor(agent);
 
-	let settled = false;
+	let settled = false, settling = false;
+	const stop = new AbortController();
 	let sawAbort = false;
 	let reportedErrorText: string | undefined;
 
@@ -233,11 +234,9 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	// messages of its own (the prompt is composed per turn), so dropping
 	// the role wholesale is exact; revisit if prompt-updates ever land.
 	const settleWith = () => {
-		try {
-			const settled_ = [...agent.state.messages].filter((m) => (m as { role?: string }).role !== "system" && !silentFollowUp(m));
-			const mapped = (uniquifier?.remapSettled(settled_) as AgentMessage[]) ?? settled_;
-			onFinish(questions?.settled(settled_, mapped) ?? mapped, sawAbort);
-		} catch (err) {
+		if (settled || settling) return;
+		settling = true;
+		const failed = (err: unknown) => {
 			console.error("[turn] settlement failed:", err);
 			try { onSettleFailure?.(err, reportedErrorText); }
 			catch (cleanupError) { console.error("[turn] settlement cleanup failed:", cleanupError); }
@@ -245,11 +244,21 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 				reportedErrorText = onSettleError?.(err) ?? "An error occurred.";
 				send({ type: "error", errorText: reportedErrorText });
 			}
-		}
+		};
+		try {
+			const settled_ = [...agent.state.messages].filter((m) => (m as { role?: string }).role !== "system" && !silentFollowUp(m));
+			const mapped = (uniquifier?.remapSettled(settled_) as AgentMessage[]) ?? settled_;
+			const result = onFinish(questions?.settled(settled_, mapped) ?? mapped, sawAbort, stop.signal);
+			if (result) {
+				void result.then(closeAll, err => { try { failed(err); } finally { closeAll(); } });
+				return;
+			}
+		} catch (err) { failed(err); }
+		closeAll();
 	};
 
 	const handle = (event: AgentEvent) => {
-		if (settled) return;
+		if (settled || settling) return;
 		if ((event.type === "message_start" || event.type === "message_end" || event.type === "turn_end") && silentFollowUp(event.message)) return;
 		if (event.type === "agent_end") event = { ...event, messages: event.messages.filter(m => !silentFollowUp(m)) };
 		// THE LACAN FIX: ids uniquify HERE, before any view — the one seam
@@ -270,7 +279,6 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		if (event.type === "agent_end") {
 			// Persist/report before the terminal closes every view to new frames.
 			settleWith();
-			closeAll();
 		}
 	};
 	requestCycle?.bindRelease(handle);
@@ -298,7 +306,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 			// stream as stopReason "error"): surface, close, persist. If the
 			// agent already settled (agent_end reached before the throw),
 			// the seam has run — never settle twice.
-			if (settled) {
+			if (settled || settling) {
 				console.error("[turn] error after settlement:", err);
 				return;
 			}
@@ -306,7 +314,6 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 			reportedErrorText = onError?.(err) ?? "An error occurred.";
 			send({ type: "error", errorText: reportedErrorText });
 			settleWith();
-			closeAll();
 		}
 	})();
 
@@ -362,6 +369,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		abort() {
 			if (settled) return;
 			sawAbort = true;
+			stop.abort();
 			requestCycle?.abort();
 			agent.abort();
 		},
