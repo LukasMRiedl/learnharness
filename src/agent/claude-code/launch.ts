@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { getClaudeBinaryCandidates } from "./binary.ts";
 import { readClaudeVersion, resolveClaudeInstallation, type FindClaudeBinaries, type ReadClaudeVersion } from "./installation.ts";
 import type { RunClaude } from "./stream.ts";
+import { FOLLOW_UP_MINIMUM_CLI, supportedClaudeApiMode } from "./api-lesson-route.ts";
 
 export class ClaudeLaunchError extends Error {}
 
@@ -25,6 +26,9 @@ export function createClaudeLauncher({
 		}
 		if (status.state !== "meets-minimum" || !binary) {
 			throw new ClaudeLaunchError("Claude Code's version could not be checked. Check your installation outside LearnHarness and try again.");
+		}
+		if (options.directApi && !supportedClaudeApiMode(status.version)) {
+			throw new ClaudeLaunchError("Claude Code direct API mode requires v" + FOLLOW_UP_MINIMUM_CLI + " or newer.");
 		}
 		return spawnProcess(binary, args, { cwd: options.cwd, env: options.env, stdio: "pipe" });
 	};
