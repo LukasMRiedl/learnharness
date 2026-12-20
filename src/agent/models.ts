@@ -21,6 +21,7 @@ import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
 import type { ChatGPTDispatchLifecycle } from "./chatgpt-request-cycle.ts";
+import { claudeDirectApiAlias } from "../core/contracts/claude-code.ts";
 import { createClaudeCodeProvider } from "./claude-code/provider.ts";
 import { streamClaudeCode } from "./claude-code/stream.ts";
 import { antigravityModel } from "./antigravity/catalog.ts";
@@ -58,6 +59,8 @@ export interface PiEngine {
 	level?: ThinkingLevel;
 	/** A verified ordinary API connection; no login/CLI/plan transports. */
 	lessonFollowUpApi?: LessonFollowUpApiConnection;
+	/** Built-in Claude Code only; it must still attest a paid direct API route. */
+	claudeCodeLessonFollowUp?: boolean;
 }
 
 export type { ThinkingLevel };
@@ -254,6 +257,7 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 		model,
 		level,
 		...(lessonFollowUpApi ? { lessonFollowUpApi } : {}),
+		...(spec.provider === "claude-code" && !custom && claudeDirectApiAlias(spec.id) ? { claudeCodeLessonFollowUp: true } : {}),
 		// The agent loop forwards state.thinkingLevel as `reasoning` (undefined
 		// = off on pi-ai's scale). Built-ins keep the factory clamp; custom
 		// requests re-resolve thinking against their current metadata below.

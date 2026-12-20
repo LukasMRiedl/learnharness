@@ -24,7 +24,9 @@ import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { AnthropicEffort } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-ai/utils/json-parse";
 
+import { claudeDirectApiAlias } from "../../core/contracts/claude-code.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
+import { claudeDirectApiRoute, claudeLessonEnv, claudeLessonRoute, isClaudeApiKeyPreflight, readClaudeApiInit, type ClaudeLessonReceipt, type ClaudeLessonRoute } from "./api-lesson-route.ts";
 import { SEND_TO_USER_TOOL, type LhMessage } from "../../core/native-messages.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
 import { ClaudeLaunchError, createClaudeLauncher } from "./launch.ts";
@@ -34,10 +36,15 @@ import { ContextWindowProbe } from "./context-window.ts";
 import { addLiveProcess, getLiveProcess, removeLiveProcess, type LiveProcess } from "./live-processes.ts";
 import { configurationForReuse, conversationForReuse } from "./reuse-context.ts";
 import { markRejectedSendToUser, type SendToUserRejection } from "./rejected-output.ts";
-import { createToolBridge, MCP_TOOL_PREFIX, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
+import { BRIDGE_SERVER_NAME, createToolBridge, MCP_TOOL_PREFIX, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
 import { toClaudeInput, toStreamJsonLine } from "./transcript.ts";
 
-type RunClaudeOptions = { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal };
+type RunClaudeOptions = { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal; directApi?: boolean };
+type LessonCandidateOptions = SimpleStreamOptions & { claudeLessonCandidate?: ClaudeLessonReceipt };
+export type ClaudeLessonTerminal = ClaudeLessonReceipt & { closed: Promise<boolean> };
+type ClaudeLessonStamp = ClaudeLessonTerminal & { endTurn: boolean };
+const nativeReceipts = new WeakMap<object, ClaudeLessonStamp>();
+export function claudeLessonReceipt(message: AssistantMessage): ClaudeLessonStamp | undefined { return nativeReceipts.get(message.content); }
 
 type ClaudeChild = ChildProcessWithoutNullStreams | null;
 export type RunClaude = (args: string[], options: RunClaudeOptions) => ClaudeChild | Promise<ClaudeChild>;
@@ -86,6 +93,7 @@ type ClaudeArgsInput = {
 	systemPromptFile: string;
 	mcpConfigFile: string;
 	allowedTools: string[];
+	directApi?: boolean;
 };
 
 export function toClaudeArgs(input: ClaudeArgsInput): string[] {
@@ -111,7 +119,7 @@ export function toClaudeArgs(input: ClaudeArgsInput): string[] {
 		// Keep native user auth/routing, but override its instruction channels.
 		// Settings env can replace inherited env, so pin the memory switch here too.
 		"--setting-sources",
-		"user",
+		input.directApi ? "" : "user",
 		"--settings",
 		JSON.stringify({ disableAllHooks: true, outputStyle: "default", env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" } }),
 		"--disable-slash-commands",
@@ -186,6 +194,8 @@ class ClaudeTurn {
 	private refusalDetails: CliStopDetails | undefined;
 	private messageOpen = false;
 	private assistantRefused = false;
+	private rawEndTurn = false;
+	private apiReceipt: ClaudeLessonTerminal | undefined;
 	/** The current message called a harness tool by its bare name; the CLI rejects that call itself. */
 	skippedBareCall = false;
 	/** The current message called a harness tool with input that is not JSON; the CLI rejects that call itself. */
@@ -216,6 +226,7 @@ class ClaudeTurn {
 
 		switch (event.type) {
 			case "messageStart":
+				this.rawEndTurn = false;
 				this.messageOpen = true;
 				this.skippedBareCall = false;
 				this.skippedUnparsedCall = false;
@@ -277,7 +288,10 @@ class ClaudeTurn {
 			case "messageDelta":
 				this.updateUsage(event.usage);
 				if (event.stopDetails) this.refusalDetails = { ...this.refusalDetails, ...event.stopDetails };
-				if (event.stopReason && !this.assistantRefused) this.setStopReason(event.stopReason);
+				if (event.stopReason && !this.assistantRefused) {
+					this.rawEndTurn = event.stopReason === "end_turn";
+					this.setStopReason(event.stopReason);
+				}
 				return;
 
 			case "messageStop":
@@ -321,6 +335,8 @@ class ClaudeTurn {
 	getIntents(): ToolCall[] { return this.intents; }
 
 	getMessage(): AssistantMessage { return this.output; }
+
+	setApiReceipt(receipt: ClaudeLessonTerminal | undefined): void { this.apiReceipt = receipt; }
 
 	setContextWindow(tokens: number | undefined): void {
 		if (!this.finished && tokens !== undefined) this.output.cliContextWindow = tokens;
@@ -501,6 +517,9 @@ class ClaudeTurn {
 		}
 
 		this.finished = true;
+		if (this.apiReceipt && (stopReason === "toolUse" || stopReason === "stop" && this.rawEndTurn)) {
+			nativeReceipts.set(this.output.content, { ...this.apiReceipt, endTurn: stopReason === "stop" });
+		}
 		this.stream.push({ type: "done", reason: stopReason, message: this.output });
 		this.stream.end();
 	}
@@ -547,6 +566,9 @@ class ClaudeProcess implements LiveProcess {
 	private pendingError: string | undefined;
 	private contextWindow: number | undefined;
 	private contextProbe: ContextWindowProbe | undefined;
+	private apiReceipt: ClaudeLessonTerminal | undefined;
+	private candidateCalls: ToolCall[] | undefined;
+	private readonly closedReady = Promise.withResolvers<boolean>();
 
 	constructor(
 		private readonly child: ChildProcessWithoutNullStreams,
@@ -557,12 +579,16 @@ class ClaudeProcess implements LiveProcess {
 		readonly sessionId: string | undefined,
 		private readonly configuration: unknown,
 		private conversation: unknown[],
+		private readonly directApi?: ClaudeLessonRoute,
+		private readonly candidate?: ClaudeLessonReceipt,
 	) {}
 
 	start(stdinLine: string, signal: AbortSignal | undefined): void {
 		this.child.once("close", (code: number | null) => this.handleClose(`claude CLI exited with code ${code}`));
 		this.child.once("error", (error) => {
 			console.error("claude CLI process failed:", error);
+			this.candidateCalls = undefined;
+			this.closedReady.resolve(false);
 			this.turn.fail(START_FAILED_MESSAGE, "error");
 			this.handleClose(START_FAILED_MESSAGE);
 		});
@@ -573,6 +599,12 @@ class ClaudeProcess implements LiveProcess {
 			(line) => this.child.stdin.write(`${line}\n`),
 			() => { if (!this.stopping) this.child.stdin.write(`${stdinLine}\n`); },
 			(tokens) => { this.contextWindow = tokens; this.turn.setContextWindow(tokens); },
+			this.directApi ? (body) => {
+				const current = this.candidate ? claudeLessonRoute() : claudeDirectApiRoute();
+				if (isClaudeApiKeyPreflight(body) && current?.fingerprint === this.directApi?.fingerprint) return true;
+				this.fail("Claude Code did not confirm the same direct API route");
+				return false;
+			} : undefined,
 		);
 		createInterface({ input: this.child.stdout }).on("line", (line) => {
 			try { this.handleLine(line); }
@@ -600,6 +632,7 @@ class ClaudeProcess implements LiveProcess {
 		this.conversation = structuredClone(conversationForReuse(messages));
 		this.turn = turn;
 		this.turn.setContextWindow(this.contextWindow);
+		this.turn.setApiReceipt(this.apiReceipt);
 		this.sourceComplete = this.sourceCalls.length > 0;
 		this.workerOwner = undefined;
 		this.setSignal(signal);
@@ -679,6 +712,17 @@ class ClaudeProcess implements LiveProcess {
 			calls.push(intent);
 		}
 		this.sourceCalls = this.sourceCalls.filter((call) => !pending.some((admitted) => admitted.id === call.id));
+		if (this.candidate) {
+			// The proposal is not an executed tool and never parks an MCP lease.
+			// Wait for child exit and close the bridge before publishing it.
+			if (calls.length !== 1 || !this.apiReceipt || this.apiReceipt.model !== this.candidate.model) {
+				this.fail("Claude Code did not confirm the requested model and tool");
+				return;
+			}
+			this.candidateCalls = calls;
+			this.stopChild();
+			return;
+		}
 		this.admitted = pending;
 		this.toolCallIds = pending.map((call) => call.id);
 		this.turn.admit(calls);
@@ -703,6 +747,7 @@ class ClaudeProcess implements LiveProcess {
 	}
 
 	private readonly abort = () => {
+		this.candidateCalls = undefined;
 		this.turn.fail(ABORT_MESSAGE, "aborted");
 		this.kill();
 	};
@@ -716,9 +761,31 @@ class ClaudeProcess implements LiveProcess {
 
 	private handleLine(line: string): void {
 		if (this.stopping || !line.trim()) return;
-		if (this.contextProbe?.handle(JSON.parse(line))) return;
+		const raw = JSON.parse(line) as { type?: string; subtype?: string; event?: { message?: { model?: string } };
+			tools?: unknown; mcp_servers?: unknown };
+		if (this.contextProbe?.handle(raw)) return;
+		if (this.directApi && raw?.type === "system" && raw.subtype === "init") {
+			const receipt = readClaudeApiInit(raw, this.directApi.fingerprint);
+			this.apiReceipt = receipt ? { ...receipt, closed: this.closedReady.promise } : undefined;
+			this.turn.setApiReceipt(this.apiReceipt);
+			if (this.candidate && (!this.apiReceipt || this.apiReceipt.model !== this.candidate.model ||
+				!isDeepStrictEqual(raw.tools, this.bridge.allowedTools) || !Array.isArray(raw.mcp_servers) ||
+				raw.mcp_servers.length !== 1 || raw.mcp_servers[0]?.name !== BRIDGE_SERVER_NAME || raw.mcp_servers[0]?.status !== "connected")) {
+				this.fail("Claude Code did not initialize on the approved API route and model");
+				return;
+			}
+		}
 		const event = parseCliLine(line);
+		if (this.candidate && (raw?.type === "system" && raw.subtype === "api_retry" || event?.type === "messageAbandoned")) {
+			this.fail("Claude Code attempted to repeat the optional request");
+			return;
+		}
 		if (!event) return;
+		if (this.directApi && event.type === "messageStart") {
+			const matching = this.apiReceipt && this.apiReceipt.model === raw.event?.message?.model;
+			this.turn.setApiReceipt(matching ? this.apiReceipt : undefined);
+			if (this.candidate && !matching) { this.fail("Claude Code returned a different model"); return; }
+		}
 		if (event.type === "toolResults") {
 			if (event.ids.some((id) => this.sourceCalls.some((call) => call.id === id))) {
 				this.fail("claude CLI refused a harness tool call before MCP admission");
@@ -740,6 +807,10 @@ class ClaudeProcess implements LiveProcess {
 		if (this.turn.finished) { this.kill(); return; }
 		if (event.type === "messageStop" && this.turn.waitingForAdmission) {
 			const intents = this.turn.getIntents();
+			if (this.candidate && (intents.length !== 1 || this.turn.skippedBareCall || this.turn.skippedUnparsedCall)) {
+				this.fail("An optional question must be one complete tool intent");
+				return;
+			}
 			// Only calls the CLI rejects itself: keep the turn open for the CLI's next message.
 			if (intents.length === 0 && (this.turn.skippedBareCall || this.turn.skippedUnparsedCall)) return;
 			if (intents.length === 0 || new Set(intents.map((call) => call.id)).size !== intents.length) {
@@ -759,14 +830,28 @@ class ClaudeProcess implements LiveProcess {
 		clearTimeout(this.killTimer);
 		removeLiveProcess(this);
 		if (this.pendingError) addLiveProcess(this);
+		if (this.candidateCalls) {
+			const calls = this.candidateCalls;
+			void removeTurnResources(this.bridge, this.files).then(() => {
+				const stillCurrent = this.candidateCalls === calls && !this.signal?.aborted &&
+					claudeLessonRoute()?.fingerprint === this.candidate?.fingerprint;
+				this.setSignal(undefined);
+				this.candidateCalls = undefined;
+				this.closedReady.resolve(true);
+				if (stillCurrent) this.turn.admit(calls);
+				else this.turn.fail(ABORT_MESSAGE, "aborted");
+			}, () => { this.setSignal(undefined); this.closedReady.resolve(false); this.turn.fail("Claude Code cleanup failed", "error"); });
+			return;
+		}
 		// A parked worker still owns the pending error after the child exits.
 		// Keep the abort listener until that error is consumed or retired.
 		if (!this.pendingError || !this.workerOwner) this.setSignal(undefined);
 		if (this.stderr.trim()) console.error("claude CLI stderr:", this.stderr.trim());
 		this.turn.endOnClose(message);
-		removeTurnResources(this.bridge, this.files).catch((error: unknown) => {
-			console.error("claude CLI cleanup failed:", error);
-		});
+		void removeTurnResources(this.bridge, this.files).then(
+			() => this.closedReady.resolve(true),
+			(error: unknown) => { this.closedReady.resolve(false); console.error("claude CLI cleanup failed:", error); },
+		);
 	}
 }
 
@@ -806,13 +891,19 @@ async function startProcess(
 	turn: ClaudeTurn,
 	model: Model<Api>,
 	context: TranscriptContext,
-	options: SimpleStreamOptions | undefined,
+	options: LessonCandidateOptions | undefined,
 	owner: symbol,
 	configuration: unknown,
 	env: NodeJS.ProcessEnv,
+	directApi?: ClaudeLessonRoute,
 ): Promise<void> {
 	if (options?.signal?.aborted) { turn.fail(ABORT_MESSAGE, "aborted"); return; }
 	const input = toClaudeInput(context.messages);
+	const candidate = options?.claudeLessonCandidate;
+	if (candidate && (candidate.fingerprint !== directApi?.fingerprint ||
+		input.tools.length !== 1 || !["quiz", "explain"].includes(input.tools[0]!.name))) {
+		turn.fail("Claude Code question proposal has no current API scope", "error"); return;
+	}
 	let cliProcess: ClaudeProcess | undefined;
 	const bridge = await createToolBridge(input.tools, {
 		onCall: () => cliProcess?.flushAdmissions(),
@@ -835,13 +926,22 @@ async function startProcess(
 	let child: ChildProcessWithoutNullStreams | null;
 	try {
 		const args = toClaudeArgs({
-			model: model.id,
+			model: candidate?.model ?? claudeDirectApiAlias(model.id) ?? model.id,
 			effort: toEffort(options?.reasoning),
 			systemPromptFile: files.systemPromptFile,
 			mcpConfigFile: files.mcpConfigFile,
 			allowedTools: bridge.allowedTools,
+			directApi: !!directApi,
 		});
-		child = await runClaude(args, { cwd: files.cwd, env, signal: options?.signal });
+		if (directApi && (candidate ? claudeLessonRoute() : claudeDirectApiRoute())?.fingerprint !== directApi.fingerprint) {
+			turn.fail("Claude Code API key or consent changed", "error");
+			await removeTurnResources(bridge, files);
+			return;
+		}
+		const envForChild = directApi ? { ...claudeLessonEnv(directApi, files.privateDir, !!candidate),
+			MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS), CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS) } : env;
+		child = await runClaude([...args, ...(directApi ? ["--bare"] : []), ...(candidate ? ["--max-turns", "1"] : [])],
+			{ cwd: files.cwd, env: envForChild, signal: options?.signal, directApi: !!directApi });
 	} catch (error) {
 		await removeTurnResources(bridge, files);
 		throw error;
@@ -853,22 +953,28 @@ async function startProcess(
 		return;
 	}
 
-	cliProcess = new ClaudeProcess(child, bridge, files, turn, owner, options?.sessionId, configuration, structuredClone(conversationForReuse(context.messages)));
+	cliProcess = new ClaudeProcess(child, bridge, files, turn, owner, options?.sessionId, configuration, structuredClone(conversationForReuse(context.messages)), directApi, candidate);
 	cliProcess.start(toStreamJsonLine(input.userContent), options?.signal);
 }
 
 export function createClaudeCodeStreamFunction(runClaude: RunClaude): StreamFunction<Api, SimpleStreamOptions> {
 	const owner = Symbol("claude-code stream owner");
-	return (model, context, options) => {
+	return (model, context, options: LessonCandidateOptions | undefined) => {
 		const stream = createAssistantMessageEventStream();
 		const turn = new ClaudeTurn(stream, model, new Set(getCurrentTools(context.messages).map((tool) => tool.name)), options?.sessionId);
 
 		const env = toClaudeEnv();
+		const chosenApi = claudeDirectApiAlias(model.id);
+		const directApi = chosenApi ? claudeDirectApiRoute() : undefined;
+		if (chosenApi && !directApi) {
+			turn.fail("This model requires a direct Anthropic Console API key, with no gateway or subscription fallback.", "error");
+			return stream;
+		}
 		// An existing child must not retain stale authentication/routing after env changes.
-		const configuration = { request: configurationForReuse(model, context, toEffort(options?.reasoning)), env };
-		if (continueLiveProcess(turn, owner, options?.sessionId, configuration, context.messages, options?.signal)) return stream;
+		const configuration = { request: configurationForReuse(model, context, toEffort(options?.reasoning)), env, directApi: directApi?.fingerprint };
+		if (!options?.claudeLessonCandidate && continueLiveProcess(turn, owner, options?.sessionId, configuration, context.messages, options?.signal)) return stream;
 
-		startProcess(runClaude, turn, model, context, options, owner, configuration, env).catch((error: unknown) => {
+		startProcess(runClaude, turn, model, context, options, owner, configuration, env, directApi).catch((error: unknown) => {
 			console.error("claude CLI turn failed:", error);
 			turn.fail(options?.signal?.aborted ? ABORT_MESSAGE : error instanceof ClaudeLaunchError ? error.message : START_FAILED_MESSAGE, options?.signal?.aborted ? "aborted" : "error");
 		});

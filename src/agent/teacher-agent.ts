@@ -1,3 +1,4 @@
+import { claudeLessonRoute } from "./claude-code/api-lesson-route.ts";
 import { lessonFollowUp, silentFollowUp, type LessonAnswer } from "./lesson-follow-up.ts";
 import { bindApiLessonFollowUp } from "./lesson-follow-up-api.ts";
 import { createAppAgent } from "./app-agent.ts";
@@ -360,9 +361,11 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
 	const quiz = builtinTools.find(t => t.name === "quiz" || t.name === "explain");
 	const directFollow = engine.lessonFollowUpApi && bindApiLessonFollowUp(engine.lessonFollowUpApi, engine.model);
+	const nativeClaudeFollow = engine.model.provider === "claude-code" && engine.claudeCodeLessonFollowUp === true && !!claudeLessonRoute();
 	const follow = kind === "teacher" && opts.lessonAnswer && !opts.tools && nodeExists && quiz &&
-		(directFollow || (engine.model.provider === "chatgpt" && !narrationGuard))
-		? lessonFollowUp(opts.lessonAnswer, quiz.name === "quiz" ? "quiz" : "explain", nodeExists, (): boolean => agent.hasQueuedMessages(), directFollow, narrationHooks?.deliveredProse) : undefined;
+		(directFollow || nativeClaudeFollow || (engine.model.provider === "chatgpt" && !narrationGuard))
+		? lessonFollowUp(opts.lessonAnswer, quiz.name === "quiz" ? "quiz" : "explain", nodeExists, (): boolean => agent.hasQueuedMessages(),
+			directFollow, narrationHooks?.deliveredProse, nativeClaudeFollow) : undefined;
 	const normalStream = guardEmptyLengthStream(engine.streamFn);
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
@@ -410,7 +413,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		convertToLlm: follow ? messages => toLlmMessages(messages.filter(m => !silentFollowUp(m))) : toLlmMessages,
 		...(opts.contextUpdates ? { prepareNextTurnWithContext: ({ context }: { context: { messages: AgentMessage[] } }) => {
 			// A direct API probe must not reserve side context it may never dispatch.
-			if (directFollow && follow?.pending()) return;
+			if ((directFollow || nativeClaudeFollow) && follow?.pending()) return;
 			const messages = opts.contextUpdates!(context.messages);
 			return messages.length ? { messages } : undefined;
 		} } : {}),
