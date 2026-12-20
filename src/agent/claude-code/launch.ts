@@ -30,6 +30,6 @@ export function createClaudeLauncher({
 		if (options.directApi && !supportedClaudeApiMode(status.version)) {
 			throw new ClaudeLaunchError("Claude Code direct API mode requires v" + FOLLOW_UP_MINIMUM_CLI + " or newer.");
 		}
-		return spawnProcess(binary, args, { cwd: options.cwd, env: options.env, stdio: "pipe" });
+		return spawnProcess(binary, args, { cwd: options.cwd, env: options.env, stdio: "pipe", windowsHide: true });
 	};
 }
