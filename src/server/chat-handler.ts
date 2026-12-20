@@ -42,6 +42,9 @@ import { preparePluginProblemSubmission, requirePluginProblemTarget, type Proble
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
+import { sameAntigravityResume } from "../core/antigravity-resume.ts";
+import { quizMechanics, teachExplainToolFor, teachQuizToolFor } from "../agent/tools.ts";
+import { antigravityLessonFollowUp, antigravityLessonFollowUpTestEnabled } from "../agent/antigravity/lesson-follow-up.ts";
 import { closeLiveAcpSession, verifyAcpResumePrefix } from "../agent/antigravity/acp-agent.ts";
 import { markUnsynchronizedNativePose, nativePoseError, NativePoseSettlementError, settleNativeResume } from "./antigravity-pose.ts";
 import {
@@ -709,6 +712,9 @@ export async function handleChatInput(
 	// already durable in sideChats; their delivery entries join the SDK
 	// request at its preparation boundary, and publish only if admitted.
 	const merged = [...record.messages, ...appends];
+	const stagedBinding = nativeConversation ? record.antigravityResume?.detachedLessonQuestion : undefined;
+	const stagedLessonAnswer = input.type === "answer" && stagedBinding && appends.length === 1 &&
+		appends[0]?.role === "toolResult" && appends[0].toolCallId === stagedBinding.callId ? appends[0] : undefined;
 	// Retry preserves every persisted attempt. Pi needs a non-assistant
 	// tail to start continue(), so its temporary history omits the trailing
 	// failures only. Count that SAME temporary prefix at settlement, or the
@@ -720,7 +726,7 @@ export async function handleChatInput(
 		// Other providers append to the canonical record without mutating its
 		// native session. Keep the saved hint; AGY re-proves it before reuse.
 		if (!buildAgent && conversation.provider !== ANTIGRAVITY_PROVIDER) void closeLiveAcpSession(chatId);
-		if (!stagedAutomatic) {
+		if (!stagedAutomatic && !stagedLessonAnswer) {
 			stores.chatStore.saveMessages(chatId, merged, writeOptions);
 			inputSaved = true;
 		}
@@ -731,7 +737,7 @@ export async function handleChatInput(
 	// Visibility bookkeeping is not the canonical save. Its failure must
 	// neither misreport a saved input as lost nor prevent the turn running.
 	try {
-		if (!stagedAutomatic) noteSteersDurable(chatId, merged);
+		if (!stagedAutomatic && !stagedLessonAnswer) noteSteersDurable(chatId, merged);
 	} catch (err) {
 		console.error(`[chat ${chatId}] input visibility bookkeeping failed:`, err);
 	}
@@ -805,7 +811,9 @@ export async function handleChatInput(
 		return agentMessages.slice(0, boundary).filter(message => (message as { role: string }).role !== "system").length;
 	};
 	const requiredBatch = nativeAcp ? nativeAnswerBatch(record.messages, input, appends) : undefined;
-	const answer = teaching && record.tree?.nodes.length && record.kind !== "practice" && !nativeAcp && input.type === "answer" && appends.length === 1 ? appends[0] : undefined;
+	const nativeLesson = nativeAcp && antigravityLessonFollowUpTestEnabled();
+	const lessonQuestionTool = quizMechanics(effective.agent.tools) === "free" ? "explain" : "quiz";
+	const answer = teaching && record.tree?.nodes.length && record.kind !== "practice" && (!nativeAcp || nativeLesson) && input.type === "answer" && appends.length === 1 ? appends[0] : undefined;
 	const newerInput = answer?.role === "toolResult" && (answer.toolName === "quiz" || answer.toolName === "explain") &&
 		input.type === "answer" && input.answer.kind === answer.toolName && nativeInputCause(answer, record.messages) === "learner"
 		? new AbortController() : undefined;
@@ -816,7 +824,7 @@ export async function handleChatInput(
 			JSON.stringify(resolveConversationSpec(current.settings, effectiveSettings().models.strong)) === capturedConversation;
 	};
 	const agentOpts: AgentBuildOptions = {
-		lessonAnswer: answer && newerInput ? { id: answer.id, newer: newerInput.signal, allowed: optionalLessonAllowed } : undefined,
+		lessonAnswer: !nativeAcp && answer && newerInput ? { id: answer.id, newer: newerInput.signal, allowed: optionalLessonAllowed } : undefined,
 		pluginContributions,
 		engine,
 		callPurpose,
@@ -825,6 +833,13 @@ export async function handleChatInput(
 			acpResume: {
 				resume: stores.chatStore.getChat(chatId)?.antigravityResume,
 				invalidateResume: () => stores.chatStore.saveAntigravityResume(chatId),
+				...(stagedLessonAnswer ? { acceptStagedLessonAnswer: (reference) => {
+					if (!sameAntigravityResume(reference, record.antigravityResume) ||
+						JSON.stringify(resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, effectiveSettings().models.strong)) !== capturedConversation ||
+						!stores.chatStore.acceptStagedAntigravityLessonAnswer) throw new Error("The staged Antigravity lesson answer is no longer current");
+					stores.chatStore.acceptStagedAntigravityLessonAnswer(record, stagedLessonAnswer);
+					inputSaved = true;
+				} } : {}),
 				historyHandoff: {
 					inputStart: nativeInputStart(), tutoringReplay: true, requiredBatch,
 					onReplayRefused: () => requireForegroundTurn(chatId),
@@ -863,6 +878,7 @@ export async function handleChatInput(
 		},
 		contextUpdates: (messages) => {
 			pendingSideBudgetError = undefined;
+			if (stagedLessonAnswer && !inputSaved) return [];
 			const current = stores.chatStore.getChat(chatId);
 			if (!current) return [];
 			const saved = new Set(current.messages.map((message) => message.id));
@@ -1018,7 +1034,7 @@ export async function handleChatInput(
 			onSettleFailure: (error, reportedErrorText) => {
 				if (preparation && !preparation.isCurrent()) return;
 				let nativeFailures;
-				if (nativeAcp) {
+				if (nativeAcp && !(stagedLessonAnswer && !inputSaved)) {
 					void closeLiveAcpSession(chatId);
 					try { stores.chatStore.saveAntigravityResume(chatId); }
 					catch (cacheError) { console.error("Could not invalidate Antigravity resume cache", cacheError); }
@@ -1037,8 +1053,20 @@ export async function handleChatInput(
 				reconcileUserSteers(chatId, persisted);
 				settleSteers(chatId, persisted, true, constructed);
 			},
-			onFinish: (turnMessages, isAborted) => {
+			onFinish: (turnMessages, isAborted, stop) => {
 				if (preparation && !preparation.isCurrent()) return;
+				if (stagedLessonAnswer && !inputSaved) {
+					// Before exact native resume and the atomic accept, the
+					// question still owns the original record. Do not append
+					// the local failure behind it and remove its answer slot.
+					if (!isAborted) rememberTurnFailure(chatId, "Antigravity could not resume the saved lesson question with its original session. The question is still open.");
+					releaseOwnership();
+					unregisterLiveAgent(chatId);
+					const persisted = stores.chatStore.getChat(chatId)?.messages ?? [];
+					reconcileUserSteers(chatId, persisted);
+					settleSteers(chatId, persisted, true, constructed);
+					return;
+				}
 				// Wave B: append only messages past the temporary agent prefix.
 				// Retry's saved record still includes its earlier failed attempts.
 				// Unadmitted reference entries cannot become delivery watermarks
@@ -1090,56 +1118,85 @@ export async function handleChatInput(
 				if (nativeAcp) {
 					settleNativeResume(stores.chatStore, chatId, { modelId: engine.model.id, thinkingLevel: engine.level ?? "off" }, isAborted, stamped);
 				}
-				// Any helper activity after the last model call stays pending;
-				// settlement never injects it behind the agent's context.
-				// LAST: a poller that sees not-in-flight must read an already-persisted
-				// record — endTurn only after persistTurn has done its job.
-				releaseOwnership();
-				// Wave C steer settlement: the live agent is dead (no more
-				// followUp handoffs) - reconcile the steer registry against
-				// what this run actually persisted (in-run injections
-				// resolve; stranded markers return to pending), then let
-				// the pump take any stragglers down the idle wake.
-				unregisterLiveAgent(chatId);
-				settleSteers(chatId, stamped, false, constructed);
-				// Composer steers (2026-10-03): delivered ids dropped, stranded
-				// ones stay parked for the chat's next run (the registry is the
-				// stranding safety net — the agent's undrained copy died above).
-				reconcileUserSteers(chatId, stamped);
-				// THE SETTLE KICK (owner round 14): the turn settled — if the
-				// projection is now over threshold, the summary starts in the
-				// background, INSIDE the learner's reading/answering pause
-				// (question/problem poses end runs, so this moment is always a
-				// between-runs window). The next turn's ensureCompacted gate
-				// awaits whatever this leaves running; a lost engine or a
-				// beneath-threshold record is a silent no-op. Skipped under
-				// tests (the extraction precedent — scripted chats are
-				// fixtures; the service itself is pinned directly).
-				if (process.env.NODE_ENV !== "test" && !pendingSideBudgetError && (!requestCycle || requestCycle.dispatched))
-					kickCompaction(() => {
-						const fresh = effectiveSettings();
-						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
-						if (!spec || spec.provider === ANTIGRAVITY_PROVIDER || !connectionBackgroundAllowed(spec.provider)) return null;
-						let kickEngine: PiEngine;
-						try { kickEngine = piEngineForSpec(spec, true, undefined, retentionForSlot("strong")); } catch { return null; }
-						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
-						const freshRecord = stores.chatStore.getChat(chatId);
-						if (!freshRecord) return null;
-						return {
-							chatStore: stores.chatStore,
-							engine: kickEngine,
-							canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(spec.provider),
-							modelId: kickModelId,
-							kind: freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teach" : "probe",
-							includeReasoning: fresh.compaction.includeReasoning,
-							thresholdTokens: effectiveThresholdTokens(
-								fresh.compaction?.thresholdTokens,
-								catalogContextLimits().get(kickModelId),
-							),
-							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher",
-								undefined, fresh.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4),
-						};
-					}, chatId);
+				const finish = () => {
+					// Any helper activity after the last model call stays pending;
+					// settlement never injects it behind the agent's context.
+					// LAST: a poller that sees not-in-flight must read an already-persisted
+					// record — endTurn only after persistTurn has done its job.
+					releaseOwnership();
+					// Wave C steer settlement: the live agent is dead (no more
+					// followUp handoffs) - reconcile the steer registry against
+					// what this run actually persisted (in-run injections
+					// resolve; stranded markers return to pending), then let
+					// the pump take any stragglers down the idle wake.
+					unregisterLiveAgent(chatId);
+					settleSteers(chatId, stamped, false, constructed);
+					// Composer steers (2026-10-03): delivered ids dropped, stranded
+					// ones stay parked for the chat's next run (the registry is the
+					// stranding safety net — the agent's undrained copy died above).
+					reconcileUserSteers(chatId, stamped);
+					// THE SETTLE KICK (owner round 14): the turn settled — if the
+					// projection is now over threshold, the summary starts in the
+					// background, INSIDE the learner's reading/answering pause
+					// (question/problem poses end runs, so this moment is always a
+					// between-runs window). The next turn's ensureCompacted gate
+					// awaits whatever this leaves running; a lost engine or a
+					// beneath-threshold record is a silent no-op. Skipped under
+					// tests (the extraction precedent — scripted chats are
+					// fixtures; the service itself is pinned directly).
+					if (process.env.NODE_ENV !== "test" && !pendingSideBudgetError && (!requestCycle || requestCycle.dispatched))
+						kickCompaction(() => {
+							const fresh = effectiveSettings();
+							const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
+							if (!spec || spec.provider === ANTIGRAVITY_PROVIDER || !connectionBackgroundAllowed(spec.provider)) return null;
+							let kickEngine: PiEngine;
+							try { kickEngine = piEngineForSpec(spec, true, undefined, retentionForSlot("strong")); } catch { return null; }
+							const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
+							const freshRecord = stores.chatStore.getChat(chatId);
+							if (!freshRecord) return null;
+							return {
+								chatStore: stores.chatStore,
+								engine: kickEngine,
+								canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(spec.provider),
+								modelId: kickModelId,
+								kind: freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teach" : "probe",
+								includeReasoning: fresh.compaction.includeReasoning,
+								thresholdTokens: effectiveThresholdTokens(
+									fresh.compaction?.thresholdTokens,
+									catalogContextLimits().get(kickModelId),
+								),
+								systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher",
+									undefined, fresh.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4),
+							};
+						}, chatId);
+				};
+				if (nativeLesson && newerInput && answer?.role === "toolResult" && answer.toolName === lessonQuestionTool &&
+					requiredBatch?.calls.length === 1 && !requiredBatch.resultMessageIds.length &&
+					!isAborted && !stop.aborted && !newerInput.signal.aborted && nativePromptAdmitted && optionalLessonAllowed()) {
+					const saved = stores.chatStore.getChat(chatId);
+					const feedback = stamped.at(-1);
+					const parent = saved?.antigravityResume;
+					const selection = { modelId: engine.model.id, thinkingLevel: engine.level ?? "off" } as const;
+					if (saved && parent && feedback?.role === "assistant" && feedback.stopReason === "stop" &&
+						feedback.provider === ANTIGRAVITY_PROVIDER && feedback.model === selection.modelId &&
+						feedback.content.some(block => block.type === "text" && block.text.trim()) &&
+						!feedback.content.some(block => block.type === "toolCall") &&
+						stamped.filter(message => message.role === "assistant").length === 1 &&
+						saved.messages.at(-1)?.id === feedback.id && !hasUnresolvedQuestion(saved.messages) &&
+						nativeSideBudget(saved.messages, selection.modelId, parent.messageCount, false) === "fits" &&
+						verifyAcpResumePrefix({ owner: chatId, reference: parent, messages: saved.messages, ...selection })) {
+						const allowed = () => !stop.aborted && !newerInput.signal.aborted && optionalLessonAllowed() &&
+							quizMechanics(effectiveSettings().agent.tools) === quizMechanics(effective.agent.tools) &&
+							(!preparation || preparation.isCurrent());
+						const ctx = { chatId, chatStore: stores.chatStore };
+						const tool = lessonQuestionTool === "quiz" ? teachQuizToolFor(ctx) : teachExplainToolFor(ctx);
+						return antigravityLessonFollowUp({ parent, model: engine.model, effort: selection.thinkingLevel,
+							tool, newer: newerInput.signal, stop, allowed }).then(question => {
+							if (question && allowed()) stores.chatStore.stageAntigravityLessonQuestion?.(saved, question, allowed);
+						}).catch(() => { /* Preserve the already durable original feedback/resume on optional errors. */ }).then(finish);
+					}
+				}
+				finish();
 			},
 		});
 		// The turn is now a live background object: register it so any view
