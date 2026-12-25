@@ -228,6 +228,7 @@ Existing plugin packages and their saved data are not removed or relabelled as c
 - Extend empty-response handling to reasoning-only responses without visible text or tool calls, with controlled recovery on supported provider paths and clearer errors.
 - Add diagnostic categories, dispatch information, and available HTTP status to subscription errors.
 - Instruct newly generated interactive demos to use **dark mode throughout**, independently of the app/system theme. Current upstream instead asks demos to follow the embedding lesson's light or dark color scheme and update when it changes; dark-mode support itself is therefore shared.
+- Let learners edit a flashcard during scheduled review: after reveal, an Edit button opens the existing Edit cue dialog, and saving keeps the current review ratable and the schedule unchanged. Upstream edits cards only in the Flashcards library. Extra practice has no Edit button.
 - Validate malformed chat/job data more carefully and refresh session data when applying artifact UI updates.
 - Reserve the already existing `show_image` tool name against plugin-name collisions.
 - Share the existing atomic writer across subsystems and allow binary input. Atomic writing itself is not a new fork feature.
