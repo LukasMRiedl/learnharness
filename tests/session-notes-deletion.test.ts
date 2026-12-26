@@ -37,7 +37,7 @@ after(() => fs.rmSync(parent, { force: true, recursive: true }));
 
 const chat = (kind?: "practice") => stores.chatStore.createChat("Synthetic lesson", kind);
 const seedNote = (id: string, text = "# Synthetic note\n") => fs.writeFileSync(noteAt(id), text);
-const remove = (id: string, mode = "preserve-graph") => sessionDelete(
+const remove = (id: string, mode = "preserve") => sessionDelete(
 	new Request("http://localhost/api/chats/" + encodeURIComponent(id) + "?mode=" + mode, { method: "DELETE" }), { params: Promise.resolve({ id }) },
 );
 const lock = (t: TestContext, ids: string[]) => {
@@ -86,7 +86,7 @@ it("permanently deletes only the selected native Notes file, regardless of Notes
 	const settings = path.join(data, "plugins-state.json");
 	const before = JSON.stringify({ enabled: { "session-notes": false }, communityEnabled: false });
 	fs.writeFileSync(settings, before);
-	const response = await remove(practice.id, "delete-nodes");
+	const response = await remove(practice.id, "purge");
 	assert.equal(response.status, 200);
 	assert.equal((await response.json()).notesCleanupWarning, undefined);
 	assert.equal(fs.existsSync(noteAt(practice.id)), false);
@@ -95,6 +95,15 @@ it("permanently deletes only the selected native Notes file, regardless of Notes
 	assert.ok(fs.existsSync(oldTemporary));
 	assert.equal(fs.existsSync(retries), false, "normal deletes do not journal");
 	assert.equal(fs.readFileSync(settings, "utf8"), before);
+});
+
+it("removes Notes owned by a saved third-party session even when its plugin is disabled", async () => {
+	const item = stores.chatStore.createChat("Plugin session", "example-notes:free", { shape: "free" });
+	seedNote(item.id);
+	const result = await remove(item.id);
+	assert.equal(result.status, 200);
+	assert.equal(fs.existsSync(noteAt(item.id)), false);
+	assert.ok(!stores.chatStore.getChat(item.id));
 });
 
 it("missing, blocked, invalid or failed deletes leave saved notes untouched and never authorize cleanup", async t => {
@@ -128,7 +137,7 @@ it("uses the reviewed folder and source deletion paths; graph-only source deleti
 	} });
 	const reviewed = folderDeletionScope(sourceDirectory.read(), "folder");
 	assert.ok(reviewed);
-	const removeFolder = (scope: unknown) => folderDelete(new Request("http://localhost/api/graph/sources/folders/folder?mode=preserve-graph",
+	const removeFolder = (scope: unknown) => folderDelete(new Request("http://localhost/api/graph/sources/folders/folder?mode=preserve",
 		{ method: "DELETE", body: JSON.stringify(scope), headers: { "Content-Type": "application/json" } }), { params: Promise.resolve({ id: "folder" }) });
 	assert.equal((await removeFolder({ ...reviewed, chatIds: [] })).status, 409);
 	assert.ok(fs.existsSync(noteAt(teaching.id)));
@@ -156,7 +165,7 @@ it("a locked note returns an honest partial-success warning and records a scoped
 	const body = await response.json();
 	assert.equal(body.ok, true);
 	assert.match(body.notesCleanupWarning, /retry when it starts/);
-	assert.equal(stores.chatStore.getChat(item.id), null);
+	assert.ok(!stores.chatStore.getChat(item.id));
 	assert.ok(fs.existsSync(noteAt(item.id)), "the permission failure didn't delete or truncate text");
 	assert.equal(fs.readdirSync(retries).length, 1);
 	mock.mock.restore();
@@ -230,7 +239,7 @@ it("reports retention when the receipt directory cannot be verified independentl
 	const response = await remove(item.id);
 	assert.equal(response.status, 200);
 	assert.match((await response.json()).notesCleanupWarning, /may remain/);
-	assert.equal(stores.chatStore.getChat(item.id), null);
+	assert.ok(!stores.chatStore.getChat(item.id));
 	assert.ok(fs.existsSync(noteAt(item.id)));
 	assert.equal(fs.readFileSync(retries, "utf8"), "not a directory");
 });
