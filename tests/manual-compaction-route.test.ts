@@ -146,6 +146,19 @@ test("unknown and locally owned sessions are refused before model selection", as
 	assert.equal((await noModel.json()).code, MODELS_NOT_CONFIGURED_CODE);
 });
 
+test("manual compaction refuses plugin-owned sessions before consulting a provider or writing the transcript", async () => {
+	for (const shape of ["teaching", "practice", "free"] as const) {
+		const chat = chatStore.createChat("Plugin session", "fixture:session", { shape });
+		chatStore.saveMessages(chat.id, history());
+		const before = chatStore.getChat(chat.id);
+		const response = await send(chat.id);
+		assert.equal(response.status, 409);
+		assert.match((await response.json()).error, /built-in sessions only/);
+		assert.deepEqual(chatStore.getChat(chat.id), before);
+		assert.equal(compactionInFlight(chat.id), false);
+	}
+});
+
 test("disabled native discovery, open native poses and a foreign selected model preserve native authority", async () => {
 	const native = savedChat(...history());
 	chatStore.saveSettings(native, { model: { provider: "antigravity", id: "fixture-native" } });
