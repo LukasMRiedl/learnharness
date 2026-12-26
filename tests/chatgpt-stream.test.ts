@@ -120,6 +120,20 @@ test("a text-only retained assistant cannot put an orphaned dismissal on the Cha
 	assert.match(JSON.stringify(items), /Resume/);
 });
 
+test("a saved-session guard preserves the app ChatGPT OAuth transport", async () => {
+	requests = [];
+	responseEvents = [complete()];
+	let checks = 0;
+	const spec = { provider: "chatgpt", id: model.id };
+	const allowed = piEngineForSpec(spec, false, undefined, undefined, () => { checks++; });
+	await allowed.streamFn(allowed.model, context()).result();
+	assert.equal(checks, 1);
+	assert.deepEqual(requests.map(({ url, authorization }) => [url, authorization]), [["https://api.openai.com/v1/responses", "Bearer scratch-oauth-only"]]);
+	const revoked = piEngineForSpec(spec, false, undefined, undefined, () => { throw new DOMException("Session revoked", "AbortError"); });
+	await revoked.streamFn(revoked.model, context()).result();
+	assert.equal(requests.length, 1, "refusal does not use either ChatGPT or an ambient API key");
+});
+
 const omittedImage = "[Image omitted to stay within request size limit.]";
 const image = (data: string): ImageContent => ({ type: "image", data, mimeType: "image/png" });
 const imageUser = (text: string, data: string): UserMessage => ({ role: "user", content: [{ type: "text", text }, image(data)], timestamp: 1 });
