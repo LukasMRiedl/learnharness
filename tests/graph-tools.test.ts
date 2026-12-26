@@ -44,7 +44,6 @@ function fakeStores(
 		readNodes: () => nodes,
 		readChains: () => chains,
 		readCheckpoints: () => [],
-		readCoverage: () => [],
 		readSources: () => [],
 		readPositions: () => ({}),
 		writePositions: () => {},
@@ -279,6 +278,8 @@ describe("auditor graph tools", () => {
 		stores.graphStore.readNodes = () => { reads++; return lines; };
 		stores.graphStore.readChains = () => assert.fail("proposition tools do not need chains");
 		const prober = createProberTools({ ...baseCtx, ...stores });
+		assert.throws(() => prepareAuditorReview(stores, [], () => { throw Error("revoked"); }), /revoked/);
+		assert.equal(reads, 0, "a revoked audit cannot inspect the node ledger");
 		const { tools, initialCandidates } = prepareAuditorReview(stores, [
 			{ id: "p", name: "Later phrasing", statement: "Later phrasing", aliases: [] },
 		]);
