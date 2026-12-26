@@ -27,11 +27,12 @@ function managerFor(modules: Record<string, (ctx: PluginFrontendContext) => void
 }
 const surfaceTarget = {} as PluginSurfaceTarget;
 function sessionContext(read: () => string, kind: "teaching" | "practice" = "teaching") {
-	return createPluginSessionActionContext({ placement: "slash-command", surface: "session", sessionId: "session-one", kind, surfaceTarget }, () => ({
-		sessionId: "session-one", kind, title: "Current lesson", messages: [], transcript: [], status: "ready",
+	const sessionKindId = kind === "teaching" ? "teach" : "practice";
+	return createPluginSessionActionContext({ placement: "slash-command", surface: "session", sessionId: "session-one", kind, sessionKindId, surfaceTarget }, () => ({
+		sessionId: "session-one", kind, sessionKindId, title: "Current lesson", messages: [], transcript: [], status: "ready",
 		reconciliation: "ready", busy: false, compacting: false, phase: kind === "teaching" ? "teach" : "practice",
 		contextTokens: null, queuedSteers: [], composer: { text: read() },
-		input: { type: "text", sessionId: "session-one", sessionKind: kind, surfaceTarget, channels: ["content"] },
+		input: { type: "text", sessionId: "session-one", sessionKind: kind, sessionKindId, surfaceTarget, channels: ["content"] },
 	}));
 }
 
@@ -82,6 +83,10 @@ test("incomplete or disabled generations cannot dispatch; overlapping claims are
 	try {
 		manager.reconcile([plugin("first")]); await tick();
 		const a = manager.slashCommandsFor("teaching")[0]!;
+		assert.deepEqual(manager.slashCommandsFor("free"), []);
+		assert.equal(manager.tryRunSlashCommand(a, () => ({ ...sessionContext(() => "/preview"), sessionKindId: "other:session" }), consume), false,
+			"a third-party session with a teaching shape does not inherit built-in teaching aliases");
+		assert.equal(consumed, 0);
 		manager.reconcile([plugin("second"), plugin("first")]); await tick();
 		assert.deepEqual(manager.slashCommandsFor("teaching"), [a], "loading generation is not published");
 		activation.resolve(); await tick();
