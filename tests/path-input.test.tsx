@@ -319,7 +319,7 @@ test("slash keys take precedence over capture-time plugin and popup actions only
 	let submits = 0;
 	let popupCloses = 0;
 	const releaseKeys = ownPluginQuestionKeys({
-		eligible: () => true, contains: () => false, key: () => "pass",
+		eligible: () => true, card: () => false, contains: () => false, key: () => "pass",
 		submit: () => { submits++; }, cycle: () => { cycles++; },
 	});
 	const blocker = f.doc.createElement("aside");
