@@ -11,8 +11,8 @@ import { useShiftEnterSubmits } from "@/components/multiline-submit";
 import { isMultilineSubmit, multilineSubmitHint, multilineSubmitShortcuts } from "@/src/core";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
-import { PathInput } from "@/components/path-input";
-import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
+import { afterPathInputComposition, isPathInputComposing, PathInput } from "@/components/path-input";
+import { restoreSubmittedText, type PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { cn } from "@/lib/utils";
 
@@ -81,6 +81,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 	// the tail, never a stale closure.
 	const thinkingRef = useRef(thinking); thinkingRef.current = thinking;
 	const editRevision = useRef(0);
+	const inputRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		if (!viewReader) return;
 		const read = () => thinkingRef.current;
@@ -108,7 +109,15 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 			if (customInput ? !customInput.ready : (!thinkingRef.current.trim() && !hasPendingInput && !clipboard.images.length)) return;
 			let capturedRevision = editRevision.current;
 			prepare(() => { capturedRevision = editRevision.current; return customInput ? thinkingRef.current : thinkingRef.current.trim(); }, captured => {
-				if (editRevision.current === capturedRevision && (customInput ? thinkingRef.current : thinkingRef.current.trim()) === captured) { thinkingRef.current = ""; setThinking(""); }
+				if (isPathInputComposing(inputRef.current) || editRevision.current !== capturedRevision || (customInput ? thinkingRef.current : thinkingRef.current.trim()) !== captured) return;
+				const previous = thinkingRef.current;
+				thinkingRef.current = "";
+				setThinking("");
+				return settled => afterPathInputComposition(inputRef.current, () => {
+					thinkingRef.current = restoreSubmittedText(previous, thinkingRef.current);
+					setThinking(thinkingRef.current);
+					settled();
+				});
 			}, customInput ? undefined : clipboard.capture);
 			return;
 		}
@@ -164,6 +173,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 			{/* The host's multiline thinking field. Plugin editors keep their own keys. */}
 			<div
 				data-testid="practice-thinking-field"
+				data-lh-flash-box=""
 				className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 			>
 				<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -171,6 +181,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				</div>
 				<LearnerImageStrip clipboard={clipboard} />
 				<PathInput
+					ref={inputRef}
 					onPasteImages={clipboard.onPasteImages}
 					value={thinking}
 					aria-keyshortcuts={submitDisabled ? undefined : multilineSubmitShortcuts(shiftSubmits)}
