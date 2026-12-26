@@ -165,3 +165,17 @@ test("a combined save deduplicates by request id, not message id, and preserves 
 	chatStore.saveMessages(chat.id, messages, { usage: { ...entry, id: "continuation", steps: [] } });
 	assert.deepEqual(chatStore.getChat(chat.id)?.turns, [existing, entry, { ...entry, id: "continuation" }]);
 });
+
+test("the combined transcript save preserves a plugin session's bound record and wire version", () => {
+	const binding = { shape: "practice", recordKindId: "fixture:entry", lifecycle: "selected" } as const;
+	const plugin = chatStore.createChat("Plugin session", "fixture:practice", binding);
+	const message = newUserMessage("Practice history");
+	const turn: TurnUsage = { id: "summary", messageId: message.id, at: plugin.createdAt, model: deps.modelId, steps: [step] };
+	chatStore.saveMessages(plugin.id, [message], { usage: turn });
+	const saved = chatStore.getChat(plugin.id)!;
+	assert.equal(saved.version, plugin.version);
+	assert.equal(saved.kind, plugin.kind);
+	assert.deepEqual(saved.sessionKindBinding, binding);
+	assert.deepEqual(saved.messages, [message]);
+	assert.deepEqual(saved.turns, [turn]);
+});
