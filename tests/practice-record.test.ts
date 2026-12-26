@@ -24,6 +24,8 @@ import {
 	toLlmMessages,
 	PRACTICE_CONCLUDE_TOOL,
 	PRACTICE_PROBLEM_TOOL,
+	practiceProblemForCall,
+	problemInputForConclude,
 	type LhMessage,
 } from "../src/core/native-messages.ts";
 import { CONCLUDE_ACK_TEXT } from "../src/core/contracts/chat.ts";
@@ -101,6 +103,42 @@ function concludeCall(outcome: string): LhMessage[] {
 		},
 	];
 }
+
+describe("saved practice target identity", () => {
+	it("reads only the exact clean pose result and keeps raw spelling distinct", () => {
+		const [assistant, ack] = problemPose() as [LhMessage & AssistantMessage, LhMessage & ToolResultMessage];
+		const call = assistant.content[0]!;
+		assert.equal(call.type, "toolCall");
+		if (call.type !== "toolCall") assert.fail("missing pose");
+		call.arguments = { ...call.arguments, target: ["model alias"], practiceTarget: { recordKindId: "forged:arguments", target: ["forged"] } };
+		const occurrence = { messageId: assistant.id, contentIndex: 0, toolCallId: call.id, toolName: call.name };
+		const stamp = { occurrence, recordKindId: "author:record", target: ["canonical"] };
+		const resolved = { ...ack, lhPracticeTarget: stamp };
+		const conclusion = concludeCall("solved");
+		const legacy = problemInputForConclude([assistant, ack, ...conclusion], "call_conclude_solved");
+		assert.deepEqual(legacy?.target, ["model alias"]);
+		assert.equal(legacy?.practiceTarget, undefined, "model arguments cannot supply a stamp");
+		const saved = [assistant, resolved, ...conclusion];
+		assert.deepEqual(practiceProblemForCall(saved, occurrence)?.practiceTarget, stamp);
+		assert.deepEqual((practiceProblemForCall(saved, occurrence)?.input as { target: unknown }).target, ["canonical"]);
+		assert.deepEqual(problemInputForConclude(saved, "call_conclude_solved")?.practiceTarget, stamp);
+		assert.deepEqual(call.arguments.target, ["model alias"]);
+		assert.deepEqual(toLlmMessages(saved), toLlmMessages([assistant, ack, ...conclusion]));
+		for (const malformed of [
+			{ ...stamp, occurrence: { ...occurrence, contentIndex: 1 } }, { ...stamp, recordKindId: "not a kind" }, { ...stamp, target: ["", ""] },
+		]) {
+			const messages = [assistant, { ...resolved, lhPracticeTarget: malformed }, ...conclusion];
+			assert.equal(practiceProblemForCall(messages, occurrence)?.practiceTarget, null);
+			assert.equal((practiceProblemForCall(messages, occurrence)?.input as { target?: unknown }).target, undefined);
+		}
+		assert.equal(practiceProblemForCall([assistant, ack, resolved, ...conclusion], occurrence)?.practiceTarget, null);
+		assert.equal(practiceProblemForCall([assistant, { ...resolved, isError: true }, ...conclusion], occurrence)?.practiceTarget, null);
+		assert.equal(practiceProblemForCall([assistant, newUserMessage("later"), resolved, ...conclusion], occurrence)?.practiceTarget, undefined);
+		const reused = { ...assistant, id: "later-assistant" };
+		assert.equal(practiceProblemForCall([assistant, ack, reused, resolved], { ...occurrence, messageId: reused.id })?.practiceTarget, null);
+		assert.equal(practiceProblemForCall([assistant, ack, reused, resolved], occurrence)?.practiceTarget, undefined);
+	});
+});
 
 // ── the active-problem fold ──────────────────────────────────────────────────
 
@@ -398,7 +436,7 @@ describe("modelSolutionForConclude (the conclusion's hero is the pose's commitme
 		assert.equal(modelSolutionForConclude(messages, "call_conclude_solved"), "first");
 	});
 
-	it("keeps the first call position for reused ids, regardless of tool name", () => {
+	it("keeps legacy string lookups on the first ID but projects cards by exact occurrence", () => {
 		const early = problemPose("p-first", "first");
 		const other = concludeCall("solved")[0] as LhMessage & AssistantMessage;
 		const firstCall = { ...other, id: "ordinary", content: [{ type: "toolCall" as const, id: "call_conclude_solved", name: "read", arguments: {} }] };
@@ -413,7 +451,8 @@ describe("modelSolutionForConclude (the conclusion's hero is the pose's commitme
 			...concludeCall("movedOn"),
 		];
 		const cards = projectView(messages).flatMap(message => message.parts).filter(part => part.type === "tool-conclude");
-		assert.deepEqual(cards.map(part => part.reveal), ["first", "later"]);
+		assert.equal(modelSolutionForConclude(messages, "call_conclude_solved"), "first");
+		assert.deepEqual(cards.map(part => part.reveal), ["later", "later"]);
 	});
 
 
