@@ -5,11 +5,12 @@ import { createPortal } from "react-dom";
 import { PluginIcon } from "@/components/plugin-icon";
 import type { PluginSurfaceTarget } from "@/src/core";
 import { Button } from "./ui/button";
-import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { useOptionalInteractionLayers } from "./interaction-layers";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
 import { captureEditorSelection, captureSelection, EDITOR_SELECTION_CHANGED, sameSelection, type SelectionScope, type SessionSelection } from "./selection-text";
 import { selectionCaptureEligible, type SelectionAction } from "./selection-action-registry";
+import { ownToolbarTab } from "./plugin-editor-tab";
 import {
 	bindSelectionActionKeys, isSelectionRectVisible, observeSelectionActions, resolveSelectionActionPosition,
 	type RectLike, type SelectionActionPoint,
@@ -203,25 +204,32 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 				event.preventDefault(); event.stopPropagation();
 				return true;
 			}
+		};
+		const tab = (event: KeyboardEvent) => {
+			const toolbar = toolbarRef.current;
 			// Provider capture always prevents native Tab. This is an explicit
 			// local binding, not native tab traversal.
+			const capture = stateRef.current?.capture;
+			const authorized = capture && eligible(capture);
+			const keyScope = capture ? selectionBounds(capture, viewport, boundary) : viewport;
 			if (event.key === "Tab" && toolbar?.contains(event.target as Node)) return true;
 			if (event.key !== "Tab" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || !toolbar || !authorized ||
-				toolbar.contains(event.target as Node) || !selectionKeyOrigin(event, keyScope, toolbar, capture)) return;
+				toolbar.contains(event.target as Node) || !selectionKeyOrigin(event, keyScope, toolbar, capture)) return false;
 			const fresh = visibleCapture(viewport, boundary);
-			if (!fresh || !stateRef.current || !sameSelection(stateRef.current.capture, fresh)) { invalidate(); return; }
+			if (!fresh || !stateRef.current || !sameSelection(stateRef.current.capture, fresh)) { invalidate(); return false; }
 			const first = toolbar.querySelector<HTMLButtonElement>("button:not([disabled])");
-			if (!first) return;
-			event.preventDefault(); event.stopPropagation();
+			if (!first) return false;
 			openerRef.current = doc.activeElement instanceof view.HTMLElement ? doc.activeElement : null;
-			first.focus({ preventScroll: true }); return true;
+			first.focus({ preventScroll: true });
+			return true;
 		};
 		const releaseKeyCapture = bindSelectionActionKeys(doc, keys);
+		const releaseTab = ownToolbarTab(tab);
 		doc.addEventListener("keydown", keys, true);
 		doc.addEventListener("selectionchange", observer.selectionChanged);
 		doc.addEventListener(EDITOR_SELECTION_CHANGED, observer.selectionChanged);
 		return () => {
-			unsubscribe?.(); unsubscribePanel?.(); releaseKeyCapture(); boundary.signal.removeEventListener("abort", invalidate);
+			releaseTab(); unsubscribe?.(); unsubscribePanel?.(); releaseKeyCapture(); boundary.signal.removeEventListener("abort", invalidate);
 			doc.removeEventListener("keydown", keys, true); doc.removeEventListener("selectionchange", observer.selectionChanged);
 			doc.removeEventListener(EDITOR_SELECTION_CHANGED, observer.selectionChanged);
 			observer.dispose(); observerRef.current = null; stateRef.current = null; openerRef.current = null;
