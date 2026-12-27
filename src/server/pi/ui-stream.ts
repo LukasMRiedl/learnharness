@@ -150,7 +150,7 @@ export interface PiTurnSpec {
 	/** The canonical end-of-turn seam: persist + usage + extraction + endTurn.
 	 *  Receives the agent's FULL final state (native messages) — the caller
 	 *  persists the slice past its own base count. */
-	onFinish: (messages: AgentMessage[], isAborted: boolean, practiceTargets?: PracticeTargetAppend, selectedPractice?: SelectedPracticeAppend) => void;
+	onFinish: (messages: AgentMessage[], isAborted: boolean, practiceTargets: PracticeTargetAppend | undefined, selectedPractice: SelectedPracticeAppend | undefined, stop: AbortSignal) => void | Promise<void>;
 	/** Tool-call ids already used in this chat's record (THE LACAN FIX,
 	 *  owner-approved 2026-10-04): when present, a ToolCallIdUniquifier
 	 *  sits at this boundary — providers that reset ids every response
@@ -193,7 +193,8 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	const practiceTargets = practiceTargetLedgerFor(agent);
 	const selectedPractice = selectedPracticeLedgerFor(agent);
 
-	let settled = false;
+	let settled = false, settling = false;
+	const stop = new AbortController();
 	let sawAbort = false;
 	let reportedErrorText: string | undefined;
 
@@ -299,14 +300,9 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	// messages of its own (the prompt is composed per turn), so dropping
 	// the role wholesale is exact; revisit if prompt-updates ever land.
 	const settleWith = (reachedEnd: boolean) => {
-		try {
-			const settled_ = [...agent.state.messages].filter((m) => (m as { role?: string }).role !== "system" && !silentFollowUp(m) && spec.retainMessage?.(m) !== false);
-			const mapped = (uniquifier?.remapSettled(settled_) as AgentMessage[]) ?? settled_;
-			const selected = selectedPractice?.proofs(settled_, mapped, reachedEnd && spec.allowPublish?.() !== false, sawAbort);
-			const decorated = selected?.decorated ?? mapped;
-			const proofs = reachedEnd && !sawAbort && practiceTargets && spec.allowPublish?.() !== false ? practiceTargets.settlementProofs(settled_, decorated) : undefined;
-			onFinish(questions?.settled(settled_, decorated) ?? decorated, sawAbort, proofs?.length ? practiceTargetAppend(proofs) : undefined, selected?.append);
-		} catch (err) {
+		if (settled || settling) return;
+		settling = true;
+		const failed = (err: unknown) => {
 			console.error("[turn] settlement failed:", err);
 			try { onSettleFailure?.(err, reportedErrorText); }
 			catch (cleanupError) { console.error("[turn] settlement cleanup failed:", cleanupError); }
@@ -314,11 +310,24 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 				reportedErrorText = onSettleError?.(err) ?? "An error occurred.";
 				send({ type: "error", errorText: reportedErrorText });
 			}
-		}
+		};
+		try {
+			const settled_ = [...agent.state.messages].filter((m) => (m as { role?: string }).role !== "system" && !silentFollowUp(m) && spec.retainMessage?.(m) !== false);
+			const mapped = (uniquifier?.remapSettled(settled_) as AgentMessage[]) ?? settled_;
+			const selected = selectedPractice?.proofs(settled_, mapped, reachedEnd && spec.allowPublish?.() !== false, sawAbort);
+			const decorated = selected?.decorated ?? mapped;
+			const proofs = reachedEnd && !sawAbort && practiceTargets && spec.allowPublish?.() !== false ? practiceTargets.settlementProofs(settled_, decorated) : undefined;
+			const result = onFinish(questions?.settled(settled_, decorated) ?? decorated, sawAbort, proofs?.length ? practiceTargetAppend(proofs) : undefined, selected?.append, stop.signal);
+			if (result) {
+				void result.then(closeAll, err => { try { failed(err); } finally { closeAll(); } });
+				return;
+			}
+		} catch (err) { failed(err); }
+		closeAll();
 	};
 
 	const handle = (event: AgentEvent) => {
-		if (settled) return;
+		if (settled || settling) return;
 		if (spec.allowPublish?.() === false) {
 			if (event.type !== "agent_end") return;
 			event = { type: "agent_end", messages: [] };
@@ -344,7 +353,6 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		if (event.type === "agent_end") {
 			// Persist/report before the terminal closes every view to new frames.
 			settleWith(true);
-			closeAll();
 		}
 	};
 	requestCycle?.bindRelease(handle);
@@ -372,7 +380,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 			// stream as stopReason "error"): surface, close, persist. If the
 			// agent already settled (agent_end reached before the throw),
 			// the seam has run — never settle twice.
-			if (settled) {
+			if (settled || settling) {
 				console.error("[turn] error after settlement:", err);
 				return;
 			}
@@ -387,7 +395,6 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 				send({ type: "error", errorText: reportedErrorText });
 			}
 			settleWith(false);
-			closeAll();
 		}
 	})();
 
@@ -446,6 +453,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		abort() {
 			if (settled) return;
 			sawAbort = true;
+			stop.abort();
 			requestCycle?.abort();
 			agent.abort();
 		},

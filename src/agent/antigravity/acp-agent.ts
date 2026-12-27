@@ -437,6 +437,9 @@ export interface AcpFrontendOptions {
 	acquireRequest?: (signal: AbortSignal) => Promise<() => void>;
 	resume?: AntigravityResumeReference;
 	invalidateResume?: () => void;
+	/** Commit an exact built-in staged answer only after warm parent setup
+	 * and before the first prompt can mutate that native session. */
+	acceptStagedLessonAnswer?: (reference: AntigravityResumeReference) => void;
 	normalizeAssistant?: (message: AssistantMessage) => AssistantMessage;
 	onPromptDispatched?: (messages: readonly AgentMessage[], guarded: boolean, foregroundPrefix?: readonly AgentMessage[]) => void;
 	/** Managed plugin host's declared input tools, not plugin-supplied predicates. */
@@ -994,7 +997,25 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					const delta = canonical.slice(prefix.length);
 					const pending = danglingQuestionOf(withoutFailedAssistants(prefix) as LhMessage[]) ?? undefined;
 					const intervening = handoff ? withoutFailedAssistants(canonical.slice(prefix.length, handoff.inputStart)) : [];
-					if (!intervening.length) {
+					const detached = resumeRef.detachedLessonQuestion;
+					const staged = intervening[0] as LhMessage | undefined;
+					const actual = canonical[handoff?.inputStart ?? -1] as LhMessage | undefined;
+					const stagedCall = staged?.role === "assistant" && staged.content.length === 1 ? staged.content[0] : undefined;
+					const exactBatch = handoff?.requiredBatch?.calls;
+					// Exactly one privately attested question and its genuine
+					// result can extend the original warm parent, never the fork.
+					if (detached && handoff && !opts.pendingExternalInput && !pending && intervening.length === 1 &&
+						staged?.role === "assistant" && staged.provider === model.provider && staged.stopReason === "toolUse" &&
+						staged.id === detached.messageId && stagedCall?.type === "toolCall" && stagedCall.id === detached.callId &&
+						stagedCall.name === detached.tool && createHash("sha256").update(JSON.stringify(staged)).digest("hex") === detached.messageDigest &&
+						exactBatch?.length === 1 && handoff.inputStart + 1 === canonical.length &&
+						exactBatch[0]?.messageId === staged.id && exactBatch[0]?.contentIndex === 0 &&
+						exactBatch[0]?.toolCallId === stagedCall.id && exactBatch[0]?.toolName === stagedCall.name &&
+						actual?.role === "toolResult" && actual.toolCallId === stagedCall.id && actual.toolName === stagedCall.name &&
+						!actual.isError && actual.details != null) {
+						const history = handoffBlocks([staged], [actual], { applyCompaction: false });
+						if (history) resumePlan = promptPlan([actual], history);
+					} else if (!intervening.length) {
 						const pure = synchronizedDelta(prefix, delta, pending, externalNames, opts.pendingExternalInput);
 						if (pure) {
 							if (!handoff && opts.sidePromptContext?.before) throw new Error("Antigravity side context requires one new side-thread question and an exact native owner");
@@ -1021,7 +1042,10 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					}
 				}
 			}
+			const stagedAnswer = !!resumeRef?.detachedLessonQuestion &&
+				!!handoff?.requiredBatch?.calls.some(call => call.toolCallId === resumeRef.detachedLessonQuestion?.callId);
 			const freshPlan = () => {
+				if (stagedAnswer) throw new Error("Antigravity could not resume the saved lesson question with its original session");
 				if (!handoff) {
 					if (resumeRef) { invalidate(); throw new Error("Antigravity saved session does not match this chat or its current context"); }
 					if (opts.pendingExternalInput) throw new Error("Antigravity cannot answer an external input without a synchronized native session");
@@ -1076,7 +1100,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (runAcp === defaultRunAcp && !antigravityRuntimeAllowed()) throw new Error(RUNTIME_UNAVAILABLE);
 					if (chatId && (liveChatSessions.has(chatId) || retiringSessions.has(chatId))) throw new Error(RETIREMENT_FAILED);
 					const env = externalCliEnv();
-					if (!mutationStarted) {
+					if (!mutationStarted && !stagedAnswer) {
 						assertDispatch();
 						// Registration/occurrence and current reference checks immediately
 						// precede the host acceptance. No await through consumption and spawn.
@@ -1327,6 +1351,12 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				const learners = new Set(queued.filter(isLearnerSteer).map(keyOf));
 				return firstPlan.source.some(message => isLearnerSteer(message) && learners.has(keyOf(message)) && !prior.has(keyOf(message)));
 			})();
+			if (stagedAnswer) {
+				assertDispatch();
+				if (!resumeRef || live.sessionId !== resumeRef.sessionId || !opts.acceptStagedLessonAnswer) throw new Error("The staged Antigravity lesson answer is no longer current");
+				opts.acceptStagedLessonAnswer(resumeRef);
+				invalidate(true);
+			}
 			sendPrompt(firstPrompt, queuedLearner ? undefined : opts.authority);
 			scheduleSteer();
 			let result: AcpPromptResult;
