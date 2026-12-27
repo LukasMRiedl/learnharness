@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import fs from "node:fs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -132,7 +131,7 @@ const { danglingQuestionOf, activeProblemOf, newUserMessage, newUserSteer, newAn
 const { newSideThread, newSideQuestion, sideChatLessonDocument, sideConversationEntries } = await import("../src/core/side-chat.ts");
 const { projectView } = await import("../src/core/view.ts");
 const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
-const { graphStore } = await import("../src/store/graph.ts");
+const { stores: { coverage, graphStore } } = await import("../src/server/stores.ts");
 const { closeLiveAcpSession } = await import("../src/agent/antigravity/acp-agent.ts");
 const { installAntigravityLessonFollowUpFixture } = await import("../src/agent/antigravity/lesson-follow-up.ts");
 const { antigravityModels, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
@@ -809,7 +808,7 @@ test("warm, cold, and missing reference reads preserve the same canonical pendin
 
 test("a lost native reference does not change plugin availability or a canonical practice pose", async () => {
  const chat = newSession();
- const learning = createPluginLearningData({ directory: scratch, chatStore, graphStore, isBusy: () => false, isCompacting: () => false, readMetadata: () => null });
+ const learning = createPluginLearningData({ directory: scratch, chatStore, graphStore, coverage, isBusy: () => false, isCompacting: () => false, readMetadata: () => null });
  const get = () => getChat(new Request(`http://localhost/api/chats/${chat.id}`), {params:Promise.resolve({id:chat.id})}).then(r=>r.json());
  const list = async () => (await (await listChats()).json()).chats.find((c: {id:string}) => c.id === chat.id);
  const occurrence = { messageId: "plugin-pose", contentIndex: 0, toolCallId: "call", toolName: "custom_code" };
@@ -891,16 +890,13 @@ for (const kind of ["quiz", "explain"] as const) test("detached lesson: " + kind
   assert.equal(chatStore.stageAntigravityLessonQuestion!(expected,undefined,()=>true),false);
   assert.equal(chatStore.stageAntigravityLessonQuestion!(expected,q,()=>false),false);
   assert.equal(readFileSync(file,"utf8"),before);
-  const rename=fs.renameSync;
-  let hadFailure = false;
-  fs.renameSync=(oldName,newName) => {
-   if (newName===file) { hadFailure=true; throw Object.assign(new Error("fixture atomic publish refused"),{code:"EIO"}); }
-   return rename(oldName,newName);
-  };
-  try { assert.throws(()=>chatStore.stageAntigravityLessonQuestion!(expected,q,()=>true),/atomic publish refused/); }
-  finally { fs.renameSync=rename; }
-  assert(hadFailure);
-  assert.equal(readFileSync(file,"utf8"),before,"atomic publish failed; no card, no resume loss");
+  assert.throws(() => withHeldChatRename(file, () => chatStore.stageAntigravityLessonQuestion!(expected, q, () => true)), { code: "EPERM" });
+  assert.equal(readFileSync(file, "utf8"), before, "a held Windows file must not be updated in place");
+  const pluginOwned = { ...expected, kind: "fixture:lesson" as const };
+  writeFileSync(file, JSON.stringify(pluginOwned));
+  try {
+   assert.equal(chatStore.stageAntigravityLessonQuestion!(pluginOwned, q, () => true), false, "a plugin-owned session cannot receive this native lesson card");
+  } finally { writeFileSync(file, before); }
   const bad={...q,content:[{...call,arguments:{...call.arguments,nodeId:"unknown-plan-node"}}]} satisfies LhMessage;
   assert.equal(chatStore.stageAntigravityLessonQuestion!(expected,bad,()=>true),false);
   chatStore.saveSettings(chat.id,{...nativeSettings,thinkingLevel:"low"});
@@ -914,6 +910,10 @@ for (const kind of ["quiz", "explain"] as const) test("detached lesson: " + kind
   assert.deepEqual(saved.messages,[...expectedNow.messages,q]);
   assert.equal(saved.antigravityResume?.sessionId,expectedNow.antigravityResume?.sessionId);
   assert.equal(saved.antigravityResume?.fingerprint,expectedNow.antigravityResume?.fingerprint);
+  const stagedFile = readFileSync(file, "utf8");
+  const answer = newAnswerResult(call.id, kind, {kind, questionText:text, dontKnow:false, answers:[], text:continueText, answeredAt:new Date().toISOString()});
+  assert.throws(() => withHeldChatRename(file, () => chatStore.acceptStagedAntigravityLessonAnswer!(saved, answer)), { code: "EPERM" });
+  assert.equal(readFileSync(file, "utf8"), stagedFile, "a refused answer leaves the question and its parent reference intact");
   assert.equal(saved.antigravityResume?.detachedLessonQuestion?.messageId,q.id);
   assert.equal(chatStore.stageAntigravityLessonQuestion!(expectedNow,q,()=>true),false,"same occurrence cannot commit twice");
   assert.equal(chatStore.stageAntigravityLessonQuestion!(saved,q,()=>true),false,"existing pending card protects original and refuses duplicate");
