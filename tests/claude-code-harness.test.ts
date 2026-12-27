@@ -17,7 +17,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import test, { after, type TestContext } from "node:test";
 
-import type { RunClaude } from "../src/agent/claude-code/stream.ts";
+import type { ClaudeStreamOptions, RunClaude } from "../src/agent/claude-code/stream.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 
 // Opt-in writes must not race another test process's settings record.
@@ -36,6 +36,7 @@ const { isTurnRunning } = await import("../src/server/turn-liveness.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { graphStore } = await import("../src/store/graph.ts");
+const { graphCoverage } = await import("../src/store/coverage.ts");
 const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
 const { copyPluginSubmissionHistory } = await import("../src/core/plugin-submissions.ts");
 const { projectView } = await import("../src/core/view.ts");
@@ -395,7 +396,7 @@ for (const rejection of ["bare-name", "invalid-json"] as const) test(`a send_to_
 	assert.ok(disk.includes(firstQuizId));
 	assert.ok(wire.includes(firstQuizId) && wire.includes(quizId), "subscribed to both responses");
 	assert.ok(modelInputs.some(input => input.includes(firstQuizId) && input.includes(reasonText)), "retry sees the rejected quiz result");
-	const learning = createPluginLearningData({ directory: PATHS.data, chatStore, graphStore,
+	const learning = createPluginLearningData({ directory: PATHS.data, chatStore, graphStore, coverage: graphCoverage,
 		isBusy: isTurnRunning, isCompacting: () => false, readMetadata: () => null });
 	const pluginRecord = learning.getSession(chatId);
 	assert.deepEqual(pluginRecord?.messages, messages);
@@ -491,13 +492,13 @@ test("Claude extra request opt-in does not admit a subscription, gateway, helper
 	assert.equal(claudeLessonRoute(),undefined,"the launcher cannot use a key injected by LearnHarness's API settings");
 });
 
-for (const kind of ["quiz", "explain", "declined", "already posed", "no consent", "pause", "double intents", "API retry", "missing preflight", "wrong API key source", "rotated key", "rotated before ACK", "native alias", "model changed", "abort"] as const) {
+for (const kind of ["quiz", "explain", "declined", "already posed", "no consent", "pause", "double intents", "API retry", "missing preflight", "wrong API key source", "rotated key", "rotated before ACK", "native alias", "model changed", "abort", "authority revoked on close"] as const) {
 	test("Claude verified native optional question: "+kind, { timeout:9000 }, async (t) => {
 		const alreadyQuiz = kind === "already posed";
 		const mode = kind === "explain" ? "explain" : "quiz";
 		const contents = mode === "quiz" ? parityQuiz : parityExplain;
 		const showCard = kind === "quiz" || kind === "explain" || alreadyQuiz;
-		const shouldTry = ["quiz", "explain", "declined", "double intents", "API retry", "missing preflight", "abort"].includes(kind);
+		const shouldTry = ["quiz", "explain", "declined", "double intents", "API retry", "missing preflight", "abort", "authority revoked on close"].includes(kind);
 		const nativeAlias = kind === "native alias";
 		const replayedPrimary = kind === "rotated before ACK";
 		savedEnv(t,{LH_CLAUDE_CODE_FIRST_PARTY_FOLLOW_UP:kind==="no consent" ? undefined : "1",ANTHROPIC_API_KEY:apiKey});
@@ -522,12 +523,14 @@ for (const kind of ["quiz", "explain", "declined", "already posed", "no consent"
 		const id=seedParity(t,mode,!nativeAlias);
 		if(mode==="explain") writeSettings({ ...(readSettings() ?? {version:1}), agent:{tools:{explain:true}} });
 		const seen:{args:string[];prompt:string;env:NodeJS.ProcessEnv}[]=[];
+		let authorityRevoked = false;
 		const stream = createClaudeCodeStreamFunction(async (args, opts) => {
 			seen.push({args,prompt:readFileSync(args[args.indexOf("--system-prompt-file")+1]!, "utf8"),env:opts.env});
 			const i=seen.length;
 			if(i===2 && shouldTry) assert.ok(fake.children[0]!.exitCode!==null || fake.children[0]!.signalCode!==null, "original CLI ended before optional launch");
 			const preflight=kind==="missing preflight" && i===2 ? {} : {apiKeySource:"ANTHROPIC_API_KEY",tokenSource:"none"};
 			const child=await fake.runClaude(args,{...opts,env:{...opts.env,FAKE_CLAUDE_PREFLIGHT:JSON.stringify(preflight)}});
+			if(kind==="authority revoked on close" && i===2) child!.once("close",()=>{ authorityRevoked=true; });
 			if(kind==="abort" && i===2) child!.once("message",()=>{ runningTurn(id)?.abort(); });
 			if((kind==="rotated key" || replayedPrimary) && i===1) child!.once("message",()=>{ process.env.ANTHROPIC_API_KEY="sk-ant-api03-rotated-fixture"; child!.send("continue"); });
 			if(kind==="model changed" && i===1) child!.once("message",()=>{ chatStore.saveSettings(id,{model:{provider:"claude-code",id:"opus-direct-api"}}); child!.send("continue"); });
@@ -535,10 +538,16 @@ for (const kind of ["quiz", "explain", "declined", "already posed", "no consent"
 		});
 		const models=piModels();
 		const realProvider=models.getProvider("claude-code")!;
-		models.setProvider(createClaudeCodeProvider(stream));
+		models.setProvider(createClaudeCodeProvider((model, context, opts: ClaudeStreamOptions | undefined) => stream(model, context, kind === "authority revoked on close" ? {
+			...opts, assertDispatch: () => {
+				opts?.assertDispatch?.();
+				if (authorityRevoked) throw new DOMException("Saved session permission changed", "AbortError");
+			},
+		} : opts)));
 		t.after(()=>{ models.setProvider(realProvider); });
 		const wire=await runChatTurn(id,{type:"answer",toolCallId:"previous",answer:{kind:mode,questionText:parityPrevious.question,dontKnow:true,answers:[],answeredAt:"2026-01-01T00:00:00Z"}},undefined);
 		const messages=chatStore.getChat(id)!.messages;
+		if (kind === "authority revoked on close") assert.equal(authorityRevoked, true);
 		assert.equal(fake.children.length,shouldTry || replayedPrimary ? 2 : 1);
 		assert.equal(seen.length, fake.children.length, "no attempted extra process even after a quiet or rejected candidate");
 		assert.equal(pendingQuestionOf(messages)?.toolCallId,showCard ? "toolu_fixture_next" : undefined);
