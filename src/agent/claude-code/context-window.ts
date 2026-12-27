@@ -18,6 +18,7 @@ export class ContextWindowProbe {
 		private readonly write: (line: string) => void,
 		private readonly sendPrompt: () => void,
 		private readonly onWindow: (tokens: number) => void,
+		private readonly paidPreflight?: (body: unknown) => boolean,
 	) {}
 
 	start(): void {
@@ -32,7 +33,7 @@ export class ContextWindowProbe {
 		if (!value || typeof value !== "object" || !("type" in value) || value.type !== "control_response") return false;
 		if (this.closed || !("response" in value) || !value.response || typeof value.response !== "object") return true;
 		const response = value.response as Record<string, unknown>;
-		if (response.request_id === this.initializeId) this.proceed(response.subtype === "success");
+		if (response.request_id === this.initializeId) this.proceed(response.subtype === "success", response.response);
 		else if (this.summaryId && response.request_id === this.summaryId) {
 			this.summaryId = undefined;
 			if (response.subtype !== "success") return true;
@@ -54,11 +55,12 @@ export class ContextWindowProbe {
 
 	close(): void { this.closed = true; clearTimeout(this.timer); }
 
-	private proceed(query: boolean): void {
+	private proceed(query: boolean, body?: unknown): void {
 		if (this.ready || this.closed) return;
 		this.ready = true;
 		clearTimeout(this.timer);
 		this.initialized = query;
+		if (this.paidPreflight && !this.paidPreflight(query ? body : undefined)) return;
 		if (query) this.refresh();
 		// Never wait for metadata to run the actual user request. No support,
 		// no response, or malformed metadata simply leaves the window unknown.

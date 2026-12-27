@@ -18,16 +18,18 @@ function createCollection() {
 	return collection;
 }
 
-test("lists exactly the opus, sonnet, haiku and fable aliases", () => {
+test("keeps all regular aliases and makes Console API billing a separate selection", () => {
 	const models = createCollection().getModels(CLAUDE_CODE_PROVIDER);
 	assert.deepEqual(
-		models.map((m) => m.id),
+		models.slice(0,4).map((m) => m.id),
 		["opus", "sonnet", "haiku", "fable"],
 	);
 	assert.deepEqual(
-		models.map((m) => m.name),
+		models.slice(0,4).map((m) => m.name),
 		["Claude Opus", "Claude Sonnet", "Claude Haiku", "Claude Fable"],
 	);
+	assert.deepEqual(models.slice(4).map(m => m.id), ["opus-direct-api", "sonnet-direct-api", "haiku-direct-api", "fable-direct-api"]);
+	assert.ok(models.slice(4).every(m => m.name.includes("billed separately")));
 });
 
 test("supports low through max thinking and clamps off to low", () => {
@@ -53,5 +55,5 @@ test("every cost field is zero", () => {
 test("auth resolves as configured without any key", async () => {
 	const collection = createCollection();
 	assert.ok(await collection.checkAuth(CLAUDE_CODE_PROVIDER));
-	assert.equal((await collection.getAvailable(CLAUDE_CODE_PROVIDER)).length, 4);
+	assert.equal((await collection.getAvailable(CLAUDE_CODE_PROVIDER)).length, 8);
 });

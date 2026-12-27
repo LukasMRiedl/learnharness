@@ -25,7 +25,8 @@ export function createClaudeCodeProvider(streamSimple: StreamFunction<Api, Simpl
 		id: CLAUDE_CODE_PROVIDER,
 		name: "Claude Code",
 		auth: { apiKey: { name: "Claude Code CLI", resolve: async () => ({ auth: {}, source: "claude CLI" }) } },
-		models: CLAUDE_CODE_MODELS,
+		models: [...CLAUDE_CODE_MODELS, ...CLAUDE_CODE_MODELS.map(model => ({ ...model,
+			id: model.id + "-direct-api", name: model.name + " (Console API key, billed separately)" }))],
 		api: { stream: streamSimple, streamSimple },
 	});
 }

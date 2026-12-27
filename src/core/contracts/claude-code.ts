@@ -8,6 +8,11 @@ export const CLAUDE_CODE_MODEL_ALIASES = [
 	{ id: "fable", name: "Claude Fable" },
 ] as const;
 
+/** Selecting a separate model ID is the only way to choose the API billing lane. */
+export function claudeDirectApiAlias(id: string): string | undefined {
+	return CLAUDE_CODE_MODEL_ALIASES.find(alias => id === alias.id + "-direct-api")?.id;
+}
+
 /** Installation/version only. Never an authentication, quota, or billing verdict. */
 export interface ClaudeCodeStatus {
 	state: "not-found" | "meets-minimum" | "update-required" | "version-unchecked";

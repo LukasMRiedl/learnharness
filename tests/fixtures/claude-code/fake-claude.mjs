@@ -70,7 +70,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 		if (process.env.FAKE_CLAUDE_INIT === "ignore") return;
 		await writeLine(JSON.stringify({ type: "control_response", response: {
 			request_id: message.request_id, subtype: process.env.FAKE_CLAUDE_INIT === "error" ? "error" : "success",
-			response: {}, error: "unsupported initialize",
+			response: process.env.FAKE_CLAUDE_PREFLIGHT ? { account: JSON.parse(process.env.FAKE_CLAUDE_PREFLIGHT) } : {}, error: "unsupported initialize",
 		} }));
 	} else if (message.request.subtype === "get_context_usage") {
 		await writeLine(JSON.stringify({ type: "control_response", response: {
